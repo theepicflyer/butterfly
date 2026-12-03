@@ -1,10 +1,13 @@
 package io.github.theepicflyer.butterfly.ime
 
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.inputmethodservice.InputMethodService
+import android.os.Build
 import android.os.SystemClock
+import android.provider.Settings
 import android.text.InputType
 import android.view.KeyEvent
 import android.view.View
@@ -85,6 +88,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         prefs = Prefs(this)
         prefs.sp.registerOnSharedPreferenceChangeListener(this)
         Core.load(this) { updateSuggestions() }
+        SwipeLog.init(this)
     }
 
     override fun onDestroy() {
@@ -100,10 +104,14 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
             orientation = LinearLayout.VERTICAL
             addView(st, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             addView(kv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-            // Keep the keys clear of the navigation bar.
+            // Keep the keys clear of the navigation bar and of the hide/switch buttons the system
+            // draws under a keyboard with gesture navigation.
             setOnApplyWindowInsetsListener { v, insets ->
-                val nav = insets.getInsets(WindowInsets.Type.navigationBars() or WindowInsets.Type.displayCutout())
-                v.setPadding(nav.left, 0, nav.right, nav.bottom)
+                val bars = insets.getInsets(
+                    WindowInsets.Type.systemBars() or WindowInsets.Type.tappableElement() or
+                        WindowInsets.Type.displayCutout(),
+                )
+                v.setPadding(bars.left, 0, bars.right, maxOf(bars.bottom, imeNavButtonsHeight()))
                 insets
             }
         }
@@ -133,7 +141,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         kv.layoutMode = prefs.layoutMode
         kv.halfFraction = prefs.splitWidth / 100f
         kv.keyHeightDp = prefs.keyHeight.toFloat()
-        kv.haptics = prefs.vibrate
+        kv.haptics.strength = prefs.vibration
         kv.trails = prefs.trails
         kv.graceMs = prefs.graceMs.toLong()
         kv.rebuild()
@@ -141,10 +149,30 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
 
     override fun onSharedPreferenceChanged(sp: SharedPreferences?, key: String?) {
         if (key == Prefs.BLOCK_OFFENSIVE) Core.setBlockOffensive(prefs.blockOffensive)
+        if (key == Prefs.RECORD_SWIPES && !prefs.recordSwipes) SwipeLog.discard()
         applyPrefs()
     }
 
     override fun onEvaluateFullscreenMode(): Boolean = false
+
+    /**
+     * Height of the strip with the hide-keyboard and switch-keyboard buttons that Android 13+
+     * draws under a keyboard when gesture navigation is on (0 otherwise). Newer versions also
+     * report it as an inset; this covers versions that report only the thin gesture bar.
+     */
+    private fun imeNavButtonsHeight(): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return 0
+        val gestural = try {
+            Settings.Secure.getInt(contentResolver, "navigation_mode", 0) == 2
+        } catch (e: Exception) {
+            false
+        }
+        if (!gestural) return 0
+        val res = android.content.res.Resources.getSystem()
+        @SuppressLint("DiscouragedApi")
+        val id = res.getIdentifier("navigation_bar_frame_height", "dimen", "android")
+        return if (id != 0) res.getDimensionPixelSize(id) else (48 * resources.displayMetrics.density).toInt()
+    }
 
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
@@ -170,6 +198,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         currentInputConnection?.finishComposingText()
         resetWord()
         Core.saveIfDirty()
+        SwipeLog.flush()
         super.onFinishInputView(finishingInput)
     }
 
@@ -339,6 +368,8 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
             else -> CASE_NONE
         }
         candidates = results.map { applyCase(it.entry.display, caseMode) }.distinct()
+        if (recording) SwipeLog.gesture(strokes, geometry, keyboard?.isSplit == true, candidates)
+        if (prefs.wordTick) keyboard?.haptics?.wordDone()
         composing.setLength(0)
         composing.append(candidates[0])
         tapX.clear(); tapY.clear()
@@ -423,12 +454,16 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         phantomSpace = false
         if (composing.isNotEmpty()) {
             if (fromGesture) {
+                if (recording) SwipeLog.deleted()
                 ic.beginBatchEdit()
                 ic.setComposingText("", 1)
                 ic.finishComposingText()
-                if (autoSpaced && ic.getTextBeforeCursor(1, 0)?.toString() == " ") ic.deleteSurroundingText(1, 0)
+                val spaced = autoSpaced && ic.getTextBeforeCursor(1, 0)?.toString() == " "
+                if (spaced) ic.deleteSurroundingText(1, 0)
                 ic.endBatchEdit()
                 resetWord()
+                // The space comes back if another word follows, but not before punctuation.
+                phantomSpace = spaced
             } else {
                 composing.setLength(composing.length - 1)
                 if (tapX.size > Lexicon.lettersOf(composing.toString())?.length ?: 0) {
@@ -522,6 +557,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         undoAutocorrect = null
         if (composing.isEmpty()) return
         if (fromGesture) {
+            if (recording) SwipeLog.picked(word)
             composing.setLength(0)
             composing.append(word)
             ic.setComposingText(composing, 1)
@@ -529,6 +565,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
             updateSuggestions()
         } else {
             ic.commitText(word, 1)
+            if (recording) SwipeLog.typed(word)
             if (learnAllowed && prefs.learn) Core.learn(word, typed = word == composing.toString(), userCapitalized)
             resetWord()
             phantomSpace = true
@@ -601,12 +638,16 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         val typed = composing.toString()
         val word = (if (autocorrect && !fromGesture) autocorrection(typed) else null) ?: typed
         ic.commitText(word, 1)
+        if (recording && !fromGesture) SwipeLog.typed(word)
         if (learnAllowed && prefs.learn) {
             Core.learn(word, typed = !fromGesture && word == typed, userCapitalized = userCapitalized && word == typed)
         }
         resetWord()
         return word
     }
+
+    /** Swipes are recorded only when the user turned it on, and never in private fields. */
+    private val recording: Boolean get() = learnAllowed && prefs.recordSwipes
 
     private fun resetWord() {
         composing.setLength(0)

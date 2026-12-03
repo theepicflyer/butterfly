@@ -32,7 +32,19 @@ Left half: `q w e r t / a s d f g / z x c v`. Right half: `y u i o p / h j k l /
 
 ## Settings
 
-Split mode (auto when the screen is at least 600 dp wide, always, or never), width of each half, key height, how long both thumbs may be up mid-word, vibration, swipe trails, autocorrect, offensive-word filter, and word learning. Words you type twice that aren't in the dictionary are learned; names you capitalize twice stay capitalized.
+Split mode (auto when the screen is at least 600 dp wide, always, or never), width of each half, key height, how long both thumbs may be up mid-word, vibration strength (off, light, medium, strong) and a double tick when a swiped word is recognized, swipe trails, autocorrect, offensive-word filter, and word learning. Words you type twice that aren't in the dictionary are learned; names you capitalize twice stay capitalized.
+
+## Privacy and swipe recording
+
+Butterfly has no internet permission. It stores only the learned-words file and, if you turn it on, a swipe recording.
+
+"Record swipes on this phone" (off by default) saves each swiped word to app storage that is excluded from backups: the stroke points, the key positions, the candidates shown, and the outcome (`kept`, `picked` another suggestion, or `deleted` plus the word written instead within 30 s). Nothing else typed is saved, and password, incognito and no-learning fields are never recorded. "Save recording…" exports it as JSON lines. To measure the decoder against a recording:
+
+```
+./gradlew :app:testDebugUnitTest --tests '*ReplayTest*' -Dreplay=/path/to/butterfly-swipes.jsonl -i
+```
+
+Add `-Dgrid='sigma=0.3;lm=1.2|sigma=0.4'` to compare decoder settings.
 
 ## How the decoder works
 
@@ -56,7 +68,7 @@ Decoding takes about 3 ms per word on a desktop JVM.
 
 ## Build
 
-Requires JDK 17+ and the Android SDK (platform 36).
+Requires JDK 17+ and the Android SDK (platform 36). The settings screen uses Jetpack Compose (Material 3); the keyboard itself is plain Views.
 
 ```
 ./gradlew testDebugUnitTest   # decoder accuracy, touch handling, text editing
@@ -65,6 +77,6 @@ Requires JDK 17+ and the Android SDK (platform 36).
 
 ## Known gaps
 
-- Not yet tested on a physical device; tests run against simulated touches and a real Android text field under Robolectric.
+- Tuned on simulated swipes; real recordings (see above) are the next step.
 - English only. No emoji panel (long-press space to switch to another keyboard for emoji).
 - No next-word prediction; suggestions are for the current word.

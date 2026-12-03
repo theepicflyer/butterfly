@@ -10,7 +10,10 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import io.github.theepicflyer.butterfly.decoder.GestureSimulator
 import io.github.theepicflyer.butterfly.decoder.KeyGeometry
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -18,6 +21,8 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** Runs the keyboard service against a real EditText to check the text it produces. */
 @RunWith(RobolectricTestRunner::class)
@@ -106,6 +111,59 @@ class EditingTest {
         assertEquals("Hello", text)
         swipe("there")
         assertEquals("Hello there", text)
+        ime.onKey(Codes.DELETE)
+        tap("ok")
+        assertEquals("Hello ok", text)
+        swipe("go")
+        ime.onKey(Codes.DELETE)
+        key('.')
+        assertEquals("Hello ok.", text)
+    }
+
+    @Test
+    fun recordsSwipesOnlyWhenTurnedOn() {
+        val file = SwipeLog.file(ime)
+        SwipeLog.delete(ime)
+        waitForWrites()
+        swipe("hello")
+        ime.onFinishInputView(false)
+        waitForWrites()
+        assertFalse(file.exists())
+        edit.setText("")
+
+        ime.getSharedPreferences(Prefs.NAME, 0).edit().putBoolean(Prefs.RECORD_SWIPES, true).commit()
+        ime.onStartInputView(ime.info!!, false)
+        swipe("hello") // kept
+        swipe("world")
+        ime.onKey(Codes.DELETE) // deleted, then typed instead
+        tap("earth")
+        ime.onKey(Codes.SPACE)
+        swipe("good")
+        ime.onSuggestionPicked("food") // another word picked
+        swipe("bye") // deleted, then swiped again
+        ime.onKey(Codes.DELETE)
+        swipe("by")
+        ime.onFinishInputView(false)
+        waitForWrites()
+        assertEquals("Hello earth food by", text)
+
+        val recs = file.readLines().map { JSONObject(it) }
+        assertEquals(listOf("kept", "deleted", "picked", "deleted", "kept"), recs.map { it.getString("out") })
+        assertEquals("Hello", recs[0].getString("word"))
+        assertEquals("earth", recs[1].getString("retyped"))
+        assertEquals("food", recs[2].getString("word"))
+        assertEquals("by", recs[3].getString("retyped"))
+        assertEquals(26, recs[0].getJSONArray("keys").length())
+        assertTrue(recs[0].getJSONArray("strokes").length() >= 1)
+        ime.getSharedPreferences(Prefs.NAME, 0).edit().putBoolean(Prefs.RECORD_SWIPES, false).commit()
+        SwipeLog.delete(ime)
+        waitForWrites()
+    }
+
+    private fun waitForWrites() {
+        val latch = CountDownLatch(1)
+        SwipeLog.afterWrites { latch.countDown() }
+        latch.await(5, TimeUnit.SECONDS)
     }
 
     @Test

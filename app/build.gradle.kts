@@ -3,6 +3,7 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 android {
@@ -13,8 +14,12 @@ android {
         applicationId = "io.github.theepicflyer.butterfly"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
+    }
+
+    buildFeatures {
+        compose = true
     }
 
     signingConfigs {
@@ -51,6 +56,7 @@ android {
             it.maxHeapSize = "2g"
             it.systemProperty("tune", System.getProperty("tune") ?: "false")
             System.getProperty("grid")?.let { g -> it.systemProperty("grid", g) }
+            System.getProperty("replay")?.let { r -> it.systemProperty("replay", r) }
         }
     }
 }
@@ -60,6 +66,12 @@ kotlin {
 }
 
 dependencies {
+    // The settings screen uses Compose; the keyboard itself is plain Views.
+    implementation(platform("androidx.compose:compose-bom:2026.03.01"))
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-core")
+    implementation("androidx.activity:activity-compose:1.12.4")
+
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.18.1")
     testImplementation("androidx.test:core:1.6.1")

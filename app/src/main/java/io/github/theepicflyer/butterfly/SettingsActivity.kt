@@ -1,205 +1,594 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
 package io.github.theepicflyer.butterfly
 
-import android.app.Activity
-import android.app.AlertDialog
 import android.content.Intent
-import android.graphics.Typeface
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.text.InputType
-import android.util.TypedValue
-import android.view.Gravity
-import android.view.View
-import android.view.ViewGroup
-import android.view.WindowInsets
 import android.view.inputmethod.InputMethodManager
-import android.widget.Button
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.RadioButton
-import android.widget.RadioGroup
-import android.widget.ScrollView
-import android.widget.SeekBar
-import android.widget.Switch
-import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import io.github.theepicflyer.butterfly.ime.Core
+import io.github.theepicflyer.butterfly.ime.Haptics
 import io.github.theepicflyer.butterfly.ime.Prefs
+import io.github.theepicflyer.butterfly.ime.SwipeLog
+import kotlin.math.roundToInt
 
 /** Setup steps, a test field and keyboard options. */
-class SettingsActivity : Activity() {
+class SettingsActivity : ComponentActivity() {
     private lateinit var prefs: Prefs
-    private lateinit var status: TextView
-    private lateinit var col: LinearLayout
-    private val dp: Float get() = resources.displayMetrics.density
+
+    private enum class Setup { OFF, ENABLED, SELECTED }
+
+    private var setup by mutableStateOf(Setup.OFF)
+    private var recordedCount by mutableIntStateOf(0)
+    private var recordedBytes by mutableLongStateOf(0L)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
         Core.load(this)
-
-        col = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            val pad = (20 * dp).toInt()
-            setPadding(pad, pad, pad, pad)
-        }
-        val scroll = ScrollView(this).apply {
-            addView(col, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            setOnApplyWindowInsetsListener { v, insets ->
-                val i = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
-                v.setPadding(i.left, i.top, i.right, i.bottom)
-                WindowInsets.CONSUMED
-            }
-        }
-        setContentView(scroll)
-
-        text(getString(R.string.app_name), 28f, bold = true)
-        text("Two-thumb swipe typing for foldables. Unfolded, the keyboard splits in half: swipe the left half with your left thumb and the right half with your right thumb, at the same time.", 15f)
-
-        section("Set up")
-        status = text("", 15f)
-        button("1. Turn on Butterfly") { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
-        button("2. Switch to Butterfly") {
-            (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker()
-        }
-
-        section("Try it")
-        col.addView(EditText(this).apply {
-            hint = "Tap here and swipe"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
-                InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
-            minLines = 3
-            gravity = Gravity.TOP
-        }, matchWrap())
-
-        section("How to swipe with two thumbs")
-        text(
-            "• Each thumb traces only the letters on its own half, in order. For \"the\": left thumb lands on T, " +
-                "right thumb taps H, left thumb slides to E.\n" +
-                "• Which thumb reaches its next letter first decides the order, so \"from\" and \"form\" come out right.\n" +
-                "• The word ends when both thumbs are off the screen. A space is added for you.\n" +
-                "• A thumb can rest on a key while the other one works (\"see\", \"people\").\n" +
-                "• Folded, it is a normal keyboard: swipe with one finger, or with two thumbs.\n" +
-                "• Tap a suggestion to swap the word; long-press it to never see it again.\n" +
-                "• Backspace right after a swipe deletes the whole word.\n" +
-                "• Slide on the space bar to move the cursor. Long-press space to switch keyboards; long-press comma for these settings.",
-            14f,
-        )
-
-        section("Layout")
-        val modes = listOf("auto" to "Split when unfolded", "split" to "Always split", "full" to "Never split")
-        col.addView(RadioGroup(this).apply {
-            for ((i, m) in modes.withIndex()) {
-                addView(RadioButton(context).apply {
-                    id = 1000 + i
-                    text = m.second
-                    isChecked = prefs.layoutMode == m.first
-                })
-            }
-            setOnCheckedChangeListener { _, checkedId ->
-                prefs.sp.edit().putString(Prefs.LAYOUT_MODE, modes[checkedId - 1000].first).apply()
-            }
-        }, matchWrap())
-        slider("Width of each half", 25, 45, 1, prefs.splitWidth, "% of screen", Prefs.SPLIT_WIDTH)
-        slider("Key height", 40, 72, 1, prefs.keyHeight, " dp", Prefs.KEY_HEIGHT)
-        slider("Gap allowed with both thumbs up", 0, 300, 10, prefs.graceMs, " ms", Prefs.GRACE_MS)
-        text("Within a word, both thumbs may be off the screen for this long before the word ends.", 13f)
-
-        section("Typing")
-        switch("Vibrate on key press", Prefs.VIBRATE, prefs.vibrate)
-        switch("Show swipe trails", Prefs.TRAILS, prefs.trails)
-        switch("Autocorrect tapped words", Prefs.AUTOCORRECT, prefs.autocorrect)
-        switch("Block offensive words", Prefs.BLOCK_OFFENSIVE, prefs.blockOffensive)
-        switch("Learn new words", Prefs.LEARN, prefs.learn)
-        button("Forget learned words") {
-            AlertDialog.Builder(this)
-                .setMessage("Forget all learned words, word counts and removed suggestions?")
-                .setPositiveButton("Forget") { _, _ ->
-                    Core.forgetLearned(this)
-                    Toast.makeText(this, "Forgotten", Toast.LENGTH_SHORT).show()
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
-        }
-
-        text("\nVersion ${packageManager.getPackageInfo(packageName, 0).versionName}", 12f)
+        SwipeLog.init(this)
+        val version = packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+        setContent { ButterflyTheme { Screen(version) } }
     }
 
     override fun onResume() {
         super.onResume()
-        updateStatus()
+        updateSetup()
+        updateRecording()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) updateStatus()
+        if (hasFocus) updateSetup() // the keyboard picker is a dialog over this screen
     }
 
-    private fun updateStatus() {
+    private fun updateSetup() {
         val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
         val enabled = imm.enabledInputMethodList.any { it.packageName == packageName }
         val current = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD) ?: ""
-        val selected = current.startsWith("$packageName/")
-        status.text = when {
-            selected -> "✓ Butterfly is on and selected."
-            enabled -> "✓ Butterfly is on. Now switch to it (step 2)."
-            else -> "Butterfly is not turned on yet (step 1)."
+        setup = when {
+            current.startsWith("$packageName/") -> Setup.SELECTED
+            enabled -> Setup.ENABLED
+            else -> Setup.OFF
         }
     }
 
-    // ---- small view helpers ----
-
-    private fun matchWrap() = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-
-    private fun text(s: String, sizeSp: Float, bold: Boolean = false): TextView {
-        val tv = TextView(this).apply {
-            text = s
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
-            if (bold) typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, (4 * dp).toInt(), 0, (4 * dp).toInt())
+    private fun updateRecording() {
+        SwipeLog.flush()
+        SwipeLog.stats(this) { count, bytes ->
+            runOnUiThread {
+                recordedCount = count
+                recordedBytes = bytes
+            }
         }
-        col.addView(tv, matchWrap())
-        return tv
     }
 
-    private fun section(title: String) {
-        text("", 6f)
-        text(title, 18f, bold = true)
+    private fun exportRecording(uri: Uri) {
+        val src = SwipeLog.file(this)
+        SwipeLog.afterWrites {
+            val ok = try {
+                contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                    if (src.exists()) src.inputStream().use { it.copyTo(out) }
+                } != null
+            } catch (e: Exception) {
+                false
+            }
+            runOnUiThread { Toast.makeText(this, if (ok) "Saved" else "Could not save", Toast.LENGTH_SHORT).show() }
+        }
     }
 
-    private fun button(label: String, onClick: () -> Unit) {
-        col.addView(Button(this).apply {
-            text = label
-            isAllCaps = false
-            setOnClickListener { onClick() }
-        }, matchWrap())
-    }
+    private fun showKeyboardPicker() =
+        (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker()
 
-    private fun switch(label: String, key: String, value: Boolean) {
-        col.addView(Switch(this).apply {
-            text = label
-            isChecked = value
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            setPadding(0, (10 * dp).toInt(), 0, (10 * dp).toInt())
-            setOnCheckedChangeListener { _, checked -> prefs.sp.edit().putBoolean(key, checked).apply() }
-        }, matchWrap())
-    }
+    // ---- screen ----
 
-    private fun slider(label: String, min: Int, max: Int, step: Int, value: Int, unit: String, key: String) {
-        val tv = text("", 15f)
-        fun show(v: Int) { tv.text = "$label: $v$unit" }
-        show(value)
-        col.addView(SeekBar(this).apply {
-            this.max = (max - min) / step
-            progress = ((value - min) / step).coerceIn(0, this.max)
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) = show(min + p * step)
-                override fun onStartTrackingTouch(sb: SeekBar?) {}
-                override fun onStopTrackingTouch(sb: SeekBar?) {
-                    prefs.sp.edit().putInt(key, min + (sb?.progress ?: 0) * step).apply()
+    @Composable
+    private fun Screen(version: String) {
+        val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+        Scaffold(
+            modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
+            containerColor = MaterialTheme.colorScheme.surface,
+            topBar = {
+                LargeTopAppBar(
+                    title = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                painterResource(R.drawable.ic_butterfly),
+                                contentDescription = null,
+                                tint = Color.Unspecified,
+                                modifier = Modifier.size(44.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("Butterfly")
+                        }
+                    },
+                    scrollBehavior = scroll,
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    ),
+                )
+            },
+        ) { padding ->
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .consumeWindowInsets(padding)
+                    .imePadding()
+                    .verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Column(
+                    Modifier
+                        .widthIn(max = 640.dp)
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = 32.dp),
+                ) {
+                    Text(
+                        "Two-thumb swipe typing for foldables.",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 4.dp, bottom = 16.dp),
+                    )
+                    SetupCard()
+                    TryIt()
+                    HowTo()
+                    LayoutGroup()
+                    FeelGroup()
+                    WordsGroup()
+                    RecordingGroup()
+                    Text(
+                        "Version $version",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(top = 24.dp),
+                    )
                 }
-            })
-        }, matchWrap())
-        col.addView(View(this), LinearLayout.LayoutParams(1, (6 * dp).toInt()))
+            }
+        }
     }
+
+    @Composable
+    private fun SetupCard() {
+        if (setup == Setup.SELECTED) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(Modifier.padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        "Butterfly is your keyboard",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = ::showKeyboardPicker) { Text("Change") }
+                }
+            }
+            return
+        }
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.primaryContainer,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.padding(20.dp)) {
+                Text(
+                    "Finish setting up",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    if (setup == Setup.OFF) "Turn Butterfly on in your keyboard list, then switch to it."
+                    else "Butterfly is on. Now switch to it.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+                Spacer(Modifier.height(16.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (setup == Setup.OFF) {
+                        Button(onClick = { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }) {
+                            Text("1. Turn on")
+                        }
+                        FilledTonalButton(onClick = ::showKeyboardPicker) { Text("2. Switch") }
+                    } else {
+                        Button(onClick = ::showKeyboardPicker) { Text("Switch to Butterfly") }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun TryIt() {
+        var text by remember { mutableStateOf("") }
+        OutlinedTextField(
+            value = text,
+            onValueChange = { text = it },
+            label = { Text("Try it") },
+            placeholder = { Text("Tap here and swipe") },
+            minLines = 3,
+            shape = RoundedCornerShape(16.dp),
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+            modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+        )
+    }
+
+    @Composable
+    private fun HowTo() {
+        var open by remember { mutableStateOf(false) }
+        val turn by animateFloatAsState(if (open) 180f else 0f, label = "chevron")
+        Group(null) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable { open = !open }
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("How to swipe with two thumbs", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, modifier = Modifier.rotate(turn))
+            }
+            AnimatedVisibility(open) {
+                Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    for (tip in TIPS) {
+                        Row {
+                            Text("•", color = MaterialTheme.colorScheme.primary, modifier = Modifier.width(16.dp))
+                            Text(tip, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun LayoutGroup() {
+        var mode by remember { mutableStateOf(prefs.layoutMode) }
+        Group("Layout") {
+            Segmented(
+                listOf("auto" to "Auto", "split" to "Split", "full" to "Full"),
+                mode,
+            ) {
+                mode = it
+                prefs.sp.edit().putString(Prefs.LAYOUT_MODE, it).apply()
+            }
+            Hint(
+                when (mode) {
+                    "auto" -> "Split in half when unfolded, one piece when folded."
+                    "split" -> "Always split in half."
+                    else -> "Never split."
+                },
+            )
+            SliderRow("Width of each half", null, prefs.splitWidth, 25..45, 1, "%", Prefs.SPLIT_WIDTH)
+            SliderRow("Key height", null, prefs.keyHeight, 40..72, 1, " dp", Prefs.KEY_HEIGHT)
+            SliderRow(
+                "Pause allowed inside a word",
+                "How long both thumbs may be off the screen before the word ends.",
+                prefs.graceMs, 0..300, 10, " ms", Prefs.GRACE_MS,
+            )
+        }
+    }
+
+    @Composable
+    private fun FeelGroup() {
+        val context = LocalContext.current
+        val haptics = remember { Haptics(context) }
+        var level by remember { mutableIntStateOf(prefs.vibration) }
+        Group("Feel") {
+            Label("Vibration")
+            Segmented(listOf(0 to "Off", 1 to "Light", 2 to "Medium", 3 to "Strong"), level) {
+                level = it
+                prefs.sp.edit().putInt(Prefs.VIBRATION, it).apply()
+                haptics.strength = it
+                haptics.keyDown()
+            }
+            Hint("Nothing? Check Settings › Sound & vibration › Vibration & haptics › Touch feedback.")
+            SwitchRow("Double tick after a swiped word", "A light confirmation that the word was read.", Prefs.WORD_TICK, prefs.wordTick)
+            SwitchRow("Swipe trails", "Show the path each thumb draws.", Prefs.TRAILS, prefs.trails)
+        }
+    }
+
+    @Composable
+    private fun WordsGroup() {
+        var confirm by remember { mutableStateOf(false) }
+        Group("Words") {
+            SwitchRow("Autocorrect tapped words", null, Prefs.AUTOCORRECT, prefs.autocorrect)
+            SwitchRow("Block offensive words", "Keep swear words out of swipes and corrections.", Prefs.BLOCK_OFFENSIVE, prefs.blockOffensive)
+            SwitchRow("Learn new words", "Words you type twice are added to the dictionary.", Prefs.LEARN, prefs.learn)
+            ActionRow("Forget learned words", "Clears added words, word counts and removed suggestions.") { confirm = true }
+        }
+        if (confirm) {
+            AlertDialog(
+                onDismissRequest = { confirm = false },
+                title = { Text("Forget learned words?") },
+                text = { Text("Added words, word counts and removed suggestions are cleared.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirm = false
+                        Core.forgetLearned(this)
+                        Toast.makeText(this, "Forgotten", Toast.LENGTH_SHORT).show()
+                    }) { Text("Forget") }
+                },
+                dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
+            )
+        }
+    }
+
+    @Composable
+    private fun RecordingGroup() {
+        var confirm by remember { mutableStateOf(false) }
+        val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+            if (uri != null) exportRecording(uri)
+        }
+        Group("Help improve swiping") {
+            SwitchRow(
+                "Record swipes on this phone",
+                "Off unless you turn it on.",
+                Prefs.RECORD_SWIPES,
+                prefs.recordSwipes,
+            )
+            Hint(
+                "Saves each swiped word: the path your thumbs drew, the suggestions shown, and whether you kept it, " +
+                    "picked another, or deleted it and wrote something else (that word too). Nothing else you type is " +
+                    "saved. Password, incognito and no-learning fields are skipped. Butterfly has no internet access; " +
+                    "the file only leaves the phone if you save and share it.",
+            )
+            Row(
+                Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "$recordedCount swipes · ${(recordedBytes + 1023) / 1024} KB",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { confirm = true }, enabled = recordedCount > 0) { Text("Delete") }
+                Spacer(Modifier.width(4.dp))
+                OutlinedButton(
+                    onClick = {
+                        SwipeLog.flush()
+                        save.launch("butterfly-swipes.jsonl")
+                    },
+                    enabled = recordedCount > 0,
+                ) { Text("Save…") }
+            }
+        }
+        if (confirm) {
+            AlertDialog(
+                onDismissRequest = { confirm = false },
+                title = { Text("Delete recorded swipes?") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirm = false
+                        SwipeLog.delete(this)
+                        updateRecording()
+                    }) { Text("Delete") }
+                },
+                dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
+            )
+        }
+    }
+
+    // ---- building blocks ----
+
+    @Composable
+    private fun Group(title: String?, content: @Composable ColumnScope.() -> Unit) {
+        if (title != null) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(start = 20.dp, top = 28.dp, bottom = 8.dp),
+            )
+        } else {
+            Spacer(Modifier.height(16.dp))
+        }
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.padding(vertical = 6.dp), content = content)
+        }
+    }
+
+    @Composable
+    private fun Label(text: String) = Text(
+        text,
+        style = MaterialTheme.typography.bodyLarge,
+        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp),
+    )
+
+    @Composable
+    private fun Hint(text: String) = Text(
+        text,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+    )
+
+    @Composable
+    private fun <T> Segmented(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+            options.forEachIndexed { i, (value, label) ->
+                SegmentedButton(
+                    selected = value == selected,
+                    onClick = { onSelect(value) },
+                    shape = SegmentedButtonDefaults.itemShape(i, options.size),
+                ) { Text(label, maxLines = 1) }
+            }
+        }
+    }
+
+    @Composable
+    private fun SwitchRow(title: String, summary: String?, key: String, initial: Boolean) {
+        var on by remember { mutableStateOf(initial) }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .toggleable(value = on, role = Role.Switch) {
+                    on = it
+                    prefs.sp.edit().putBoolean(key, it).apply()
+                    if (key == Prefs.RECORD_SWIPES) updateRecording()
+                }
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge)
+                if (summary != null) {
+                    Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Spacer(Modifier.width(16.dp))
+            Switch(checked = on, onCheckedChange = null)
+        }
+    }
+
+    @Composable
+    private fun ActionRow(title: String, summary: String, onClick: () -> Unit) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+        ) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.error)
+            Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+
+    @Composable
+    private fun SliderRow(title: String, summary: String?, initial: Int, range: IntRange, step: Int, unit: String, key: String) {
+        var value by remember { mutableFloatStateOf(initial.toFloat()) }
+        fun snapped() = ((value / step).roundToInt() * step).coerceIn(range)
+        Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                Text("${snapped()}$unit", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            }
+            if (summary != null) {
+                Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Slider(
+                value = value,
+                onValueChange = { value = it },
+                valueRange = range.first.toFloat()..range.last.toFloat(),
+                onValueChangeFinished = { prefs.sp.edit().putInt(key, snapped()).apply() },
+            )
+        }
+    }
+
+    private companion object {
+        val TIPS = listOf(
+            "Each thumb traces only the letters on its own half, in order. For \"the\": left thumb lands on T, right thumb taps H, left thumb slides to E.",
+            "Which thumb reaches its next letter first decides the order, so \"from\" and \"form\" come out right.",
+            "The word ends when both thumbs are off the screen. A space is added for you.",
+            "A thumb can rest on a key while the other one works (\"see\", \"people\").",
+            "Folded, it is a normal keyboard: swipe with one finger, or with two thumbs.",
+            "Tap a suggestion to swap the word; long-press it to never see it again.",
+            "Backspace right after a swipe deletes the whole word.",
+            "Slide on the space bar to move the cursor. Long-press space to switch keyboards; long-press comma to open these settings.",
+        )
+    }
+}
+
+/** Material 3 with the wallpaper's colors (Android 12+), or Butterfly's own colors before that. */
+@Composable
+fun ButterflyTheme(content: @Composable () -> Unit) {
+    val dark = isSystemInDarkTheme()
+    val context = LocalContext.current
+    val scheme = when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        dark -> darkColorScheme(primary = Color(0xFFC9BEFF), secondary = Color(0xFF7FD8C9))
+        else -> lightColorScheme(primary = Color(0xFF5B4CB0), secondary = Color(0xFF00897B))
+    }
+    MaterialTheme(colorScheme = scheme, content = content)
 }

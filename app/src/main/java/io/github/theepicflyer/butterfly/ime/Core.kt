@@ -20,7 +20,10 @@ class Prefs(context: Context) {
     val splitWidth: Int get() = sp.getInt(SPLIT_WIDTH, 34)
     val keyHeight: Int get() = sp.getInt(KEY_HEIGHT, 54)
     val graceMs: Int get() = sp.getInt(GRACE_MS, 90)
-    val vibrate: Boolean get() = sp.getBoolean(VIBRATE, true)
+    /** 0 off, 1 light, 2 medium, 3 strong. Older versions stored an on/off switch. */
+    val vibration: Int get() = sp.getInt(VIBRATION, if (sp.getBoolean(VIBRATE, true)) 2 else 0)
+    val wordTick: Boolean get() = sp.getBoolean(WORD_TICK, true)
+    val recordSwipes: Boolean get() = sp.getBoolean(RECORD_SWIPES, false)
     val trails: Boolean get() = sp.getBoolean(TRAILS, true)
     val autocorrect: Boolean get() = sp.getBoolean(AUTOCORRECT, true)
     val blockOffensive: Boolean get() = sp.getBoolean(BLOCK_OFFENSIVE, true)
@@ -32,7 +35,10 @@ class Prefs(context: Context) {
         const val SPLIT_WIDTH = "split_width" // percent of screen width per half
         const val KEY_HEIGHT = "key_height" // dp
         const val GRACE_MS = "grace_ms" // both thumbs may be up this long inside one word
-        const val VIBRATE = "vibrate"
+        const val VIBRATE = "vibrate" // old on/off switch, read only for migration
+        const val VIBRATION = "vibration"
+        const val WORD_TICK = "word_tick"
+        const val RECORD_SWIPES = "record_swipes"
         const val TRAILS = "trails"
         const val AUTOCORRECT = "autocorrect"
         const val BLOCK_OFFENSIVE = "block_offensive"

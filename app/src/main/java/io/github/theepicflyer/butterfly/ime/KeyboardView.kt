@@ -10,7 +10,6 @@ import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import io.github.theepicflyer.butterfly.decoder.KeyGeometry
@@ -53,7 +52,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     var layoutMode = "auto"
     var halfFraction = 0.34f
     var keyHeightDp = 54f
-    var haptics = true
+    val haptics = Haptics(context)
     var trails = true
     var graceMs = 90L
 
@@ -189,7 +188,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         val p = Ptr(id, key, t, x, y)
         p.add(x, y, t)
         pointers[id] = p
-        if (haptics) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        haptics.keyDown()
         if (p.isLetter) {
             handler.removeCallbacks(finalizeRunnable)
             val s = session ?: Session().also { session = it }
@@ -227,6 +226,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                 val step = m.keyW * 0.33f
                 val n = ((x - p.cursorAnchor) / step).toInt()
                 if (n != 0) {
+                    haptics.repeat()
                     listener.onCursorMove(n)
                     p.cursorAnchor += n * step
                 }
@@ -314,6 +314,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     private inner class RepeatDelete(val p: Ptr) : Runnable {
         override fun run() {
             if (pointers[p.id] !== p || p.cancelled) return
+            haptics.repeat()
             fire(Codes.DELETE)
             handler.postDelayed(this, 50)
         }
@@ -323,7 +324,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         override fun run() {
             if (pointers[p.id] !== p || p.cursorMode || p.cancelled) return
             p.longFired = true
-            if (haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            haptics.longPress()
             listener.onKeyLongPress(p.key.code)
         }
     }
