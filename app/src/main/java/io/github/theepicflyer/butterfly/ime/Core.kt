@@ -1,0 +1,264 @@
+package io.github.theepicflyer.butterfly.ime
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import io.github.theepicflyer.butterfly.decoder.GestureDecoder
+import io.github.theepicflyer.butterfly.decoder.KeyGeometry
+import io.github.theepicflyer.butterfly.decoder.Lexicon
+import io.github.theepicflyer.butterfly.decoder.TapCorrector
+import java.io.File
+import java.util.concurrent.Executors
+
+/** User preferences. */
+class Prefs(context: Context) {
+    val sp: SharedPreferences = context.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+
+    val layoutMode: String get() = sp.getString(LAYOUT_MODE, "auto") ?: "auto"
+    val splitWidth: Int get() = sp.getInt(SPLIT_WIDTH, 34)
+    val keyHeight: Int get() = sp.getInt(KEY_HEIGHT, 54)
+    val graceMs: Int get() = sp.getInt(GRACE_MS, 90)
+    val vibrate: Boolean get() = sp.getBoolean(VIBRATE, true)
+    val trails: Boolean get() = sp.getBoolean(TRAILS, true)
+    val autocorrect: Boolean get() = sp.getBoolean(AUTOCORRECT, true)
+    val blockOffensive: Boolean get() = sp.getBoolean(BLOCK_OFFENSIVE, true)
+    val learn: Boolean get() = sp.getBoolean(LEARN, true)
+
+    companion object {
+        const val NAME = "butterfly"
+        const val LAYOUT_MODE = "layout_mode" // auto | split | full
+        const val SPLIT_WIDTH = "split_width" // percent of screen width per half
+        const val KEY_HEIGHT = "key_height" // dp
+        const val GRACE_MS = "grace_ms" // both thumbs may be up this long inside one word
+        const val VIBRATE = "vibrate"
+        const val TRAILS = "trails"
+        const val AUTOCORRECT = "autocorrect"
+        const val BLOCK_OFFENSIVE = "block_offensive"
+        const val LEARN = "learn"
+    }
+}
+
+/**
+ * Process-wide word data: the dictionary, decoders and the user's learned words. Shared by
+ * the keyboard service and the settings screen.
+ */
+object Core {
+    private const val TAG = "Butterfly"
+    private const val USER_FILE = "user_words.tsv"
+
+    /** Prior for a word the user taught the keyboard (about zipf 3.2, a fairly common word). */
+    private const val NEW_WORD_PRIOR = 3.2f * Lexicon.LN10
+
+    val lexicon = Lexicon()
+    val decoder = GestureDecoder(lexicon)
+    val corrector = TapCorrector(lexicon)
+
+    @Volatile
+    var ready = false
+        private set
+
+    private var loading = false
+    private val waiting = ArrayList<() -> Unit>()
+    private val io = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
+    private var userFile: File? = null
+
+    /** Unknown typed words seen once; learned on the second use. Key: lowercase. */
+    private val pending = HashMap<String, Pair<String, Int>>()
+
+    /** Times a word was typed with a deliberate capital (lowercase key). */
+    private val capVotes = HashMap<String, Int>()
+    private var dirty = false
+    private var blockOffensive = true
+
+    /** Loads the dictionary in the background; [onReady] runs on the main thread. */
+    fun load(context: Context, onReady: () -> Unit = {}) {
+        if (ready) {
+            onReady()
+            return
+        }
+        waiting.add(onReady)
+        if (loading) return
+        loading = true
+        val app = context.applicationContext
+        val file = File(app.filesDir, USER_FILE)
+        userFile = file
+        blockOffensive = Prefs(app).blockOffensive
+        io.execute {
+            val t = System.currentTimeMillis()
+            app.assets.open("words_en.txt").reader().use { lexicon.loadBase(it) }
+            for ((lower, display) in DISPLAY_FIXES) lexicon.find(lower)?.display = display
+            readUserFile(file)
+            applyBlocking()
+            decoder.decode(emptyList(), DUMMY_GEOMETRY) // builds pruning tables
+            Log.i(TAG, "dictionary: ${lexicon.size} words in ${System.currentTimeMillis() - t} ms")
+            main.post {
+                ready = true
+                loading = false
+                waiting.forEach { it() }
+                waiting.clear()
+            }
+        }
+    }
+
+    fun setBlockOffensive(enabled: Boolean) {
+        blockOffensive = enabled
+        if (ready) applyBlocking()
+    }
+
+    private fun applyBlocking() {
+        for (w in OFFENSIVE) {
+            val e = lexicon.find(w) ?: continue
+            e.blocked = e.userBlocked || blockOffensive
+        }
+    }
+
+    /**
+     * Records that [word] was committed. Known words get a frequency boost; unknown words typed
+     * letter by letter are learned the second time they are used.
+     *
+     * @param typed the word was tapped out (not swiped or corrected)
+     * @param userCapitalized the first letter was capitalized with the shift key mid-sentence
+     */
+    fun learn(word: String, typed: Boolean, userCapitalized: Boolean) {
+        if (!ready) return
+        val w = word.trim('\'', '’')
+        val letters = Lexicon.lettersOf(w) ?: return
+        val lower = w.lowercase()
+        val e = lexicon.find(w)
+        if (e != null) {
+            if (e.userBlocked) return
+            e.userCount = minOf(e.userCount + 1, 10_000)
+            if (userCapitalized && e.display == lower && w.length > 1 && w.substring(1) == lower.substring(1)) {
+                val votes = (capVotes[lower] ?: 0) + 1
+                capVotes[lower] = votes
+                if (votes >= 2) e.display = w
+            }
+            dirty = true
+            return
+        }
+        if (!typed || letters.length < 2) return
+        val count = (pending[lower]?.second ?: 0) + 1
+        if (count >= 2) {
+            pending.remove(lower)
+            lexicon.add(w, NEW_WORD_PRIOR, learned = true)?.userCount = 2
+        } else {
+            pending[lower] = w to count
+        }
+        dirty = true
+    }
+
+    /** Hides a word from suggestions and swipe results. */
+    fun block(word: String) {
+        val e = lexicon.find(word) ?: return
+        e.userBlocked = true
+        e.blocked = true
+        dirty = true
+        save()
+    }
+
+    /** Forgets everything learned (usage counts, new words, removed words). */
+    fun forgetLearned(context: Context) {
+        val file = userFile ?: File(context.applicationContext.filesDir, USER_FILE)
+        pending.clear()
+        capVotes.clear()
+        if (ready) {
+            for (i in 0 until lexicon.size) {
+                val e = lexicon[i]
+                e.userCount = 0
+                e.userBlocked = false
+                if (e.learned) {
+                    e.blocked = true // entries cannot be removed; hide learned ones
+                } else {
+                    e.blocked = false
+                    e.display = DISPLAY_FIXES[e.display.lowercase()] ?: e.display.lowercase()
+                }
+            }
+            applyBlocking()
+        }
+        dirty = false
+        io.execute { file.delete() }
+    }
+
+    fun saveIfDirty() {
+        if (dirty) save()
+    }
+
+    private fun save() {
+        if (!ready) return
+        val file = userFile ?: return
+        val sb = StringBuilder()
+        for (i in 0 until lexicon.size) {
+            val e = lexicon[i]
+            val capitalized = !e.learned && e.display[0].isUpperCase() && DISPLAY_FIXES[e.display.lowercase()] == null
+            if (e.learned && e.blocked && !e.userBlocked && e.userCount == 0) continue // forgotten
+            if (e.userCount == 0 && !e.learned && !e.userBlocked && !capitalized) continue
+            val flags = buildString {
+                if (e.learned) append('L')
+                if (e.userBlocked) append('B')
+                if (capitalized) append('U')
+            }
+            sb.append(e.display).append('\t').append(e.userCount).append('\t').append(flags).append('\n')
+        }
+        for ((_, p) in pending) sb.append(p.first).append('\t').append(p.second).append("\tP\n")
+        dirty = false
+        val text = sb.toString()
+        io.execute {
+            try {
+                val tmp = File(file.path + ".tmp")
+                tmp.writeText(text)
+                tmp.renameTo(file)
+            } catch (e: Exception) {
+                Log.w(TAG, "could not save user words", e)
+            }
+        }
+    }
+
+    private fun readUserFile(file: File) {
+        if (!file.exists()) return
+        try {
+            file.forEachLine { line ->
+                val parts = line.split('\t')
+                if (parts.size < 3) return@forEachLine
+                val word = parts[0]
+                val count = parts[1].toIntOrNull() ?: 0
+                val flags = parts[2]
+                if ('P' in flags) {
+                    pending[word.lowercase()] = word to count
+                    return@forEachLine
+                }
+                val e = if ('L' in flags) lexicon.add(word, NEW_WORD_PRIOR, learned = true) else lexicon.find(word)
+                if (e == null) return@forEachLine
+                e.userCount = count
+                if ('U' in flags) e.display = word
+                if ('B' in flags) {
+                    e.userBlocked = true
+                    e.blocked = true
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "could not read user words", e)
+        }
+    }
+
+    private val DUMMY_GEOMETRY = KeyGeometry(FloatArray(26), FloatArray(26))
+
+    /** Words that are always capitalized. */
+    private val DISPLAY_FIXES: Map<String, String> = (
+        listOf("I", "I'm", "I'll", "I'd", "I've") +
+            listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday") +
+            listOf("January", "February", "April", "July", "September", "October", "November", "December") +
+            listOf("English", "Google", "Android", "Pixel", "iPhone", "OK")
+        ).associateBy { it.lowercase() }
+
+    /** Kept out of swipe results and corrections unless the user turns the filter off. */
+    private val OFFENSIVE = listOf(
+        "fuck", "fucking", "fucked", "fucker", "fuckers", "fucks", "fuckin", "motherfucker", "motherfucking",
+        "shit", "shitty", "shits", "bullshit", "bitch", "bitches", "bitchy", "cunt", "cunts", "dick", "dicks",
+        "dickhead", "cock", "cocks", "pussy", "asshole", "assholes", "bastard", "bastards", "slut", "sluts",
+        "whore", "whores", "fag", "fags", "faggot", "nigger", "niggers", "nigga", "niggas", "retard", "retards",
+        "twat", "wanker", "wank", "dildo", "cum", "jizz", "tits", "titties", "boner",
+    )
+}

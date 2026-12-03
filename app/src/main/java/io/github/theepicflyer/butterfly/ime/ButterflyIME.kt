@@ -1,0 +1,664 @@
+package io.github.theepicflyer.butterfly.ime
+
+import android.content.Intent
+import android.content.SharedPreferences
+import android.content.res.Configuration
+import android.inputmethodservice.InputMethodService
+import android.os.SystemClock
+import android.text.InputType
+import android.view.KeyEvent
+import android.view.View
+import android.view.WindowInsets
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputMethodManager
+import android.widget.LinearLayout
+import android.widget.Toast
+import io.github.theepicflyer.butterfly.SettingsActivity
+import io.github.theepicflyer.butterfly.decoder.KeyGeometry
+import io.github.theepicflyer.butterfly.decoder.Lexicon
+import io.github.theepicflyer.butterfly.decoder.Stroke
+
+/**
+ * The keyboard service: turns key presses, taps and swipes into text edits.
+ *
+ * The word being typed is kept as "composing" text (underlined in the editor) so it can be
+ * replaced by a suggestion. A swiped word stays composing until the next input; tapped
+ * letters build up composing text letter by letter.
+ */
+open class ButterflyIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.Listener,
+    SharedPreferences.OnSharedPreferenceChangeListener {
+
+    private lateinit var prefs: Prefs
+    private var root: LinearLayout? = null
+    private var keyboard: KeyboardView? = null
+    private var strip: SuggestionStrip? = null
+
+    // What the current field allows.
+    private var gesturesAllowed = true
+    private var suggestionsAllowed = true
+    private var autocorrectAllowed = true
+    private var learnAllowed = true
+    private var multiLine = false
+    private var enterAction = EditorInfo.IME_ACTION_NONE
+
+    // The word being typed.
+    private val composing = StringBuilder()
+    private val tapX = ArrayList<Float>()
+    private val tapY = ArrayList<Float>()
+    private var tapGeometry: KeyGeometry? = null
+    private var fromGesture = false
+
+    /** A space was inserted before the current swiped word (removed again if the word is deleted). */
+    private var autoSpaced = false
+    private var candidates: List<String> = emptyList()
+    private var userCapitalized = false
+    private var suppressAutocorrect = false
+
+    /** A space is owed before the next word (after picking a suggestion). */
+    private var phantomSpace = false
+
+    /** (typed, corrected) right after an autocorrection, so delete can undo it. */
+    private var undoAutocorrect: Pair<String, String>? = null
+
+    private var shift = SHIFT_OFF
+    private var lastShiftTime = 0L
+    private var autoCaps = false
+    private var lastSpaceTime = 0L
+    private var lastEditTime = 0L
+
+    /** State before the first live tap of a word session, so a swipe can roll the taps back. */
+    private class Snapshot(
+        val text: String,
+        val xs: List<Float>,
+        val ys: List<Float>,
+        val shift: Int,
+        val autoCaps: Boolean,
+        val userCap: Boolean,
+    )
+
+    private var snapshot: Snapshot? = null
+    private var plainTapsCommitted = 0
+
+    override fun onCreate() {
+        super.onCreate()
+        prefs = Prefs(this)
+        prefs.sp.registerOnSharedPreferenceChangeListener(this)
+        Core.load(this) { updateSuggestions() }
+    }
+
+    override fun onDestroy() {
+        prefs.sp.unregisterOnSharedPreferenceChangeListener(this)
+        Core.saveIfDirty()
+        super.onDestroy()
+    }
+
+    override fun onCreateInputView(): View {
+        val kv = KeyboardView(this, this)
+        val st = SuggestionStrip(this, this)
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(st, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            addView(kv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            // Keep the keys clear of the navigation bar.
+            setOnApplyWindowInsetsListener { v, insets ->
+                val nav = insets.getInsets(WindowInsets.Type.navigationBars() or WindowInsets.Type.displayCutout())
+                v.setPadding(nav.left, 0, nav.right, nav.bottom)
+                insets
+            }
+        }
+        keyboard = kv
+        strip = st
+        root = layout
+        applyPrefs()
+        applyTheme()
+        return layout
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyTheme()
+        keyboard?.rebuild()
+    }
+
+    private fun applyTheme() {
+        val t = KeyboardTheme.from(this)
+        keyboard?.theme = t
+        strip?.theme = t
+        root?.setBackgroundColor(t.background)
+    }
+
+    private fun applyPrefs() {
+        val kv = keyboard ?: return
+        kv.layoutMode = prefs.layoutMode
+        kv.halfFraction = prefs.splitWidth / 100f
+        kv.keyHeightDp = prefs.keyHeight.toFloat()
+        kv.haptics = prefs.vibrate
+        kv.trails = prefs.trails
+        kv.graceMs = prefs.graceMs.toLong()
+        kv.rebuild()
+    }
+
+    override fun onSharedPreferenceChanged(sp: SharedPreferences?, key: String?) {
+        if (key == Prefs.BLOCK_OFFENSIVE) Core.setBlockOffensive(prefs.blockOffensive)
+        applyPrefs()
+    }
+
+    override fun onEvaluateFullscreenMode(): Boolean = false
+
+    override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
+        super.onStartInputView(info, restarting)
+        readField(info)
+        resetWord()
+        phantomSpace = false
+        undoAutocorrect = null
+        shift = SHIFT_OFF
+        val kv = keyboard ?: return
+        kv.cancelSession()
+        kv.gesturesEnabled = gesturesAllowed
+        val cls = info.inputType and InputType.TYPE_MASK_CLASS
+        kv.page = if (cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE ||
+            cls == InputType.TYPE_CLASS_DATETIME
+        ) Page.SYMBOLS else Page.LETTERS
+        kv.enterLabel = enterLabel()
+        updateAutoCaps()
+        updateSuggestions()
+    }
+
+    override fun onFinishInputView(finishingInput: Boolean) {
+        keyboard?.cancelSession()
+        currentInputConnection?.finishComposingText()
+        resetWord()
+        Core.saveIfDirty()
+        super.onFinishInputView(finishingInput)
+    }
+
+    private fun readField(info: EditorInfo) {
+        val type = info.inputType
+        val cls = type and InputType.TYPE_MASK_CLASS
+        val variation = type and InputType.TYPE_MASK_VARIATION
+        val password = cls == InputType.TYPE_CLASS_TEXT && (
+            variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+                variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+                variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+            ) || cls == InputType.TYPE_CLASS_NUMBER &&
+            (type and InputType.TYPE_MASK_VARIATION) == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        val text = cls == InputType.TYPE_CLASS_TEXT
+        val noSuggest = (type and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0
+        val urlOrEmail = variation == InputType.TYPE_TEXT_VARIATION_URI ||
+            variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
+            variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
+        gesturesAllowed = text && !password
+        suggestionsAllowed = text && !password
+        autocorrectAllowed = text && !password && !noSuggest && !urlOrEmail
+        learnAllowed = text && !password && !noSuggest &&
+            (info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) == 0
+        multiLine = text && (type and InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0
+        enterAction = if ((info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0) {
+            EditorInfo.IME_ACTION_NONE
+        } else {
+            info.imeOptions and EditorInfo.IME_MASK_ACTION
+        }
+    }
+
+    private fun enterLabel(): String = if (multiLine) "⏎" else when (enterAction) {
+        EditorInfo.IME_ACTION_GO -> "Go"
+        EditorInfo.IME_ACTION_SEARCH -> "Search"
+        EditorInfo.IME_ACTION_SEND -> "Send"
+        EditorInfo.IME_ACTION_NEXT -> "Next"
+        EditorInfo.IME_ACTION_DONE -> "Done"
+        EditorInfo.IME_ACTION_PREVIOUS -> "Prev"
+        else -> "⏎"
+    }
+
+    override fun onUpdateSelection(
+        oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int,
+        candidatesStart: Int, candidatesEnd: Int,
+    ) {
+        super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        val ours = SystemClock.uptimeMillis() - lastEditTime < 300
+        if (composing.isNotEmpty() && snapshot == null) {
+            val moved = newSelStart != newSelEnd ||
+                (candidatesEnd >= 0 && newSelEnd != candidatesEnd) ||
+                (candidatesEnd < 0 && !ours)
+            if (moved) {
+                currentInputConnection?.finishComposingText()
+                resetWord()
+                updateSuggestions()
+            }
+        }
+        if (!ours) {
+            phantomSpace = false
+            undoAutocorrect = null
+        }
+        if (composing.isEmpty()) updateAutoCaps()
+    }
+
+    // ---- keyboard callbacks ----
+
+    override fun onTaps(taps: List<KeyboardView.Tap>, sessionDone: Boolean) {
+        val ic = currentInputConnection ?: return
+        if (taps.isEmpty()) {
+            if (sessionDone) {
+                snapshot = null
+                plainTapsCommitted = 0
+            }
+            return
+        }
+        markEdit()
+        undoAutocorrect = null
+        if (!suggestionsAllowed) {
+            // Password and similar fields: plain letters, committed immediately.
+            for (t in taps.drop(plainTapsCommitted)) {
+                val upper = shift != SHIFT_OFF
+                ic.commitText((if (upper) t.ch.uppercaseChar() else t.ch).toString(), 1)
+                if (shift == SHIFT_ON) shift = SHIFT_OFF
+            }
+            plainTapsCommitted = if (sessionDone) 0 else taps.size
+            updateKeyboardState()
+            return
+        }
+        if (snapshot == null) {
+            ic.beginBatchEdit()
+            startTypingWord(ic)
+            ic.endBatchEdit()
+            snapshot = Snapshot(composing.toString(), ArrayList(tapX), ArrayList(tapY), shift, autoCaps, userCapitalized)
+        }
+        val s = snapshot!!
+        composing.setLength(0)
+        composing.append(s.text)
+        tapX.clear(); tapX.addAll(s.xs)
+        tapY.clear(); tapY.addAll(s.ys)
+        var userCap = s.userCap
+        for ((i, t) in taps.withIndex()) {
+            val wordStart = composing.isEmpty()
+            val upper = s.shift == SHIFT_LOCKED || (i == 0 && s.shift == SHIFT_ON) ||
+                (wordStart && s.autoCaps && s.shift == SHIFT_OFF)
+            if (wordStart) userCap = i == 0 && s.shift == SHIFT_ON && !s.autoCaps
+            composing.append(if (upper) t.ch.uppercaseChar() else t.ch)
+            tapX.add(t.ux)
+            tapY.add(t.uy)
+        }
+        tapGeometry = keyboard?.geometry
+        fromGesture = false
+        userCapitalized = userCap
+        shift = if (s.shift == SHIFT_LOCKED) SHIFT_LOCKED else SHIFT_OFF
+        autoCaps = false
+        ic.setComposingText(composing, 1)
+        if (sessionDone) snapshot = null
+        updateSuggestions()
+        updateKeyboardState()
+    }
+
+    /** Before the first letter of a new word: settle a swiped word and any owed space. */
+    private fun startTypingWord(ic: InputConnection) {
+        if (composing.isNotEmpty() && fromGesture) {
+            commitWord(ic, autocorrect = false)
+            ic.commitText(" ", 1)
+            updateAutoCaps()
+        } else if (composing.isEmpty() && phantomSpace) {
+            ic.commitText(" ", 1)
+            updateAutoCaps()
+        }
+        phantomSpace = false
+    }
+
+    override fun onGesture(strokes: List<Stroke>, geometry: KeyGeometry) {
+        val ic = currentInputConnection ?: return
+        markEdit()
+        undoAutocorrect = null
+        // Undo letters this session showed as taps before it turned out to be a swipe.
+        snapshot?.let { s ->
+            composing.setLength(0)
+            composing.append(s.text)
+            tapX.clear(); tapX.addAll(s.xs)
+            tapY.clear(); tapY.addAll(s.ys)
+            shift = s.shift
+            autoCaps = s.autoCaps
+            userCapitalized = s.userCap
+            ic.setComposingText(composing, 1)
+            if (composing.isEmpty()) ic.finishComposingText()
+            snapshot = null
+        }
+        if (!Core.ready || !gesturesAllowed) return
+        val results = Core.decoder.decode(strokes, geometry, 8)
+        if (results.isEmpty()) {
+            updateSuggestions()
+            return
+        }
+        ic.beginBatchEdit()
+        if (composing.isNotEmpty()) commitWord(ic, autocorrect = false)
+        phantomSpace = false
+        val before = ic.getTextBeforeCursor(1, 0)
+        val spaced = !before.isNullOrEmpty() && needsSpaceAfter(before[before.length - 1])
+        if (spaced) ic.commitText(" ", 1)
+        updateAutoCaps()
+        val caseMode = when {
+            shift == SHIFT_LOCKED -> CASE_ALL
+            shift == SHIFT_ON || autoCaps -> CASE_FIRST
+            else -> CASE_NONE
+        }
+        candidates = results.map { applyCase(it.entry.display, caseMode) }.distinct()
+        composing.setLength(0)
+        composing.append(candidates[0])
+        tapX.clear(); tapY.clear()
+        fromGesture = true
+        autoSpaced = spaced
+        userCapitalized = false
+        ic.setComposingText(composing, 1)
+        ic.endBatchEdit()
+        if (shift == SHIFT_ON) shift = SHIFT_OFF
+        autoCaps = false
+        updateSuggestions()
+        updateKeyboardState()
+    }
+
+    override fun onKey(code: Int) {
+        val ic = currentInputConnection ?: return
+        markEdit()
+        val undo = undoAutocorrect
+        if (code != Codes.DELETE) undoAutocorrect = null
+        when (code) {
+            Codes.SHIFT -> onShift()
+            Codes.DELETE -> onDelete(ic, undo)
+            Codes.SPACE -> onSpace(ic)
+            Codes.ENTER -> onEnter(ic)
+            Codes.SYMBOLS -> keyboard?.page = Page.SYMBOLS
+            Codes.SYMBOLS2 -> keyboard?.page = Page.SYMBOLS2
+            Codes.LETTERS -> keyboard?.page = Page.LETTERS
+            else -> if (code > 0) onCharacter(ic, code)
+        }
+        if (code != Codes.SPACE) lastSpaceTime = 0
+    }
+
+    override fun onKeyLongPress(code: Int) {
+        when (code) {
+            Codes.SPACE -> (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker()
+            ','.code -> onOpenSettings()
+        }
+    }
+
+    override fun onCursorMove(steps: Int) {
+        val ic = currentInputConnection ?: return
+        markEdit()
+        if (composing.isNotEmpty()) commitWord(ic, autocorrect = false)
+        phantomSpace = false
+        undoAutocorrect = null
+        val keyCode = if (steps < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT
+        repeat(kotlin.math.abs(steps)) { sendDownUpKeyEvents(keyCode) }
+        updateSuggestions()
+    }
+
+    private fun onShift() {
+        val now = SystemClock.uptimeMillis()
+        shift = when {
+            shift == SHIFT_OFF && autoCaps -> { autoCaps = false; SHIFT_OFF }
+            shift == SHIFT_OFF -> SHIFT_ON
+            shift == SHIFT_ON && now - lastShiftTime < 400 -> SHIFT_LOCKED
+            else -> SHIFT_OFF
+        }
+        lastShiftTime = now
+        updateKeyboardState()
+    }
+
+    private fun onDelete(ic: InputConnection, undo: Pair<String, String>?) {
+        undoAutocorrect = null
+        if (undo != null && composing.isEmpty()) {
+            // Backspace right after an autocorrection restores what was typed.
+            val (typed, corrected) = undo
+            val before = ic.getTextBeforeCursor(corrected.length + 1, 0)?.toString()
+            if (before == "$corrected ") {
+                ic.beginBatchEdit()
+                ic.deleteSurroundingText(corrected.length + 1, 0)
+                composing.append(typed)
+                fromGesture = false
+                suppressAutocorrect = true
+                tapX.clear(); tapY.clear()
+                ic.setComposingText(composing, 1)
+                ic.endBatchEdit()
+                updateSuggestions()
+                return
+            }
+        }
+        phantomSpace = false
+        if (composing.isNotEmpty()) {
+            if (fromGesture) {
+                ic.beginBatchEdit()
+                ic.setComposingText("", 1)
+                ic.finishComposingText()
+                if (autoSpaced && ic.getTextBeforeCursor(1, 0)?.toString() == " ") ic.deleteSurroundingText(1, 0)
+                ic.endBatchEdit()
+                resetWord()
+            } else {
+                composing.setLength(composing.length - 1)
+                if (tapX.size > Lexicon.lettersOf(composing.toString())?.length ?: 0) {
+                    tapX.removeAt(tapX.size - 1)
+                    tapY.removeAt(tapY.size - 1)
+                }
+                if (composing.isEmpty()) {
+                    ic.setComposingText("", 1)
+                    ic.finishComposingText()
+                    resetWord()
+                } else {
+                    ic.setComposingText(composing, 1)
+                }
+            }
+        } else {
+            sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+        }
+        updateSuggestions()
+        if (composing.isEmpty()) updateAutoCaps()
+    }
+
+    private fun onSpace(ic: InputConnection) {
+        val now = SystemClock.uptimeMillis()
+        ic.beginBatchEdit()
+        if (composing.isNotEmpty()) {
+            val wasTyped = !fromGesture
+            val typed = composing.toString()
+            val committed = commitWord(ic, autocorrect = true)
+            ic.commitText(" ", 1)
+            if (wasTyped && committed != typed) undoAutocorrect = typed to committed
+            lastSpaceTime = 0
+        } else if (phantomSpace) {
+            ic.commitText(" ", 1)
+            lastSpaceTime = 0
+        } else {
+            val before = ic.getTextBeforeCursor(2, 0)
+            if (now - lastSpaceTime < 600 && before != null && before.length == 2 && before[1] == ' ' &&
+                before[0].isLetterOrDigit()
+            ) {
+                ic.deleteSurroundingText(1, 0)
+                ic.commitText(". ", 1)
+                lastSpaceTime = 0
+            } else {
+                ic.commitText(" ", 1)
+                lastSpaceTime = now
+            }
+        }
+        ic.endBatchEdit()
+        phantomSpace = false
+        updateAutoCaps()
+        updateSuggestions()
+    }
+
+    private fun onEnter(ic: InputConnection) {
+        if (composing.isNotEmpty()) commitWord(ic, autocorrect = true)
+        phantomSpace = false
+        when {
+            multiLine -> ic.commitText("\n", 1)
+            enterAction != EditorInfo.IME_ACTION_NONE && enterAction != EditorInfo.IME_ACTION_UNSPECIFIED ->
+                ic.performEditorAction(enterAction)
+            else -> sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+        }
+        updateAutoCaps()
+        updateSuggestions()
+    }
+
+    private fun onCharacter(ic: InputConnection, code: Int) {
+        val ch = String(Character.toChars(code))
+        if (ch == "'" && composing.isNotEmpty() && !fromGesture) {
+            composing.append(ch)
+            ic.setComposingText(composing, 1)
+            updateSuggestions()
+            return
+        }
+        ic.beginBatchEdit()
+        val punctuation = ch in ".,!?;:)"
+        if (composing.isNotEmpty()) commitWord(ic, autocorrect = punctuation)
+        phantomSpace = false
+        ic.commitText(ch, 1)
+        ic.endBatchEdit()
+        if (shift == SHIFT_ON) shift = SHIFT_OFF
+        updateAutoCaps()
+        updateSuggestions()
+    }
+
+    // ---- suggestions ----
+
+    override fun onSuggestionPicked(word: String) {
+        val ic = currentInputConnection ?: return
+        markEdit()
+        undoAutocorrect = null
+        if (composing.isEmpty()) return
+        if (fromGesture) {
+            composing.setLength(0)
+            composing.append(word)
+            ic.setComposingText(composing, 1)
+            if (learnAllowed && prefs.learn) Core.learn(word, typed = false, userCapitalized = false)
+            updateSuggestions()
+        } else {
+            ic.commitText(word, 1)
+            if (learnAllowed && prefs.learn) Core.learn(word, typed = word == composing.toString(), userCapitalized)
+            resetWord()
+            phantomSpace = true
+            updateAutoCaps()
+            updateSuggestions()
+        }
+    }
+
+    override fun onSuggestionLongPress(word: String) {
+        if (!Core.ready) return
+        Core.block(word)
+        Toast.makeText(this, "Won't suggest “$word” again", Toast.LENGTH_SHORT).show()
+        if (fromGesture) candidates = candidates.filter { it != word }
+        updateSuggestions()
+    }
+
+    override fun onOpenSettings() {
+        startActivity(Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    private fun updateSuggestions() {
+        val st = strip ?: return
+        if (!suggestionsAllowed || composing.isEmpty() || !Core.ready) {
+            st.setSuggestions(emptyList())
+            return
+        }
+        if (fromGesture) {
+            // Current word first, then the other candidates.
+            val cur = composing.toString()
+            st.setSuggestions(listOf(cur) + candidates.filter { it != cur })
+            return
+        }
+        val typed = composing.toString()
+        val out = LinkedHashSet<String>()
+        val correction = autocorrection(typed)
+        if (correction != null) out.add(correction)
+        out.add(typed)
+        val letters = Lexicon.lettersOf(typed)
+        val geo = tapGeometry
+        if (letters != null && geo != null && tapX.size == letters.length && geo === keyboard?.geometry) {
+            for (r in Core.corrector.correct(tapX.toFloatArray(), tapY.toFloatArray(), geo, 3)) {
+                out.add(matchCase(r.entry.display, typed))
+            }
+        }
+        if (letters != null) {
+            for (e in Core.lexicon.completions(letters, 4)) out.add(matchCase(e.display, typed))
+        }
+        st.setSuggestions(out.toList())
+    }
+
+    /** A better word for what was tapped, or null to keep it as typed. */
+    private fun autocorrection(typed: String): String? {
+        if (!autocorrectAllowed || !prefs.autocorrect || suppressAutocorrect || !Core.ready) return null
+        val letters = Lexicon.lettersOf(typed) ?: return null
+        if (letters.length < 2 || tapX.size != letters.length) return null
+        val geo = tapGeometry ?: return null
+        if (geo !== keyboard?.geometry) return null
+        val known = Core.lexicon.find(typed)
+        if (known != null && !known.blocked) return null
+        val best = Core.corrector.correct(tapX.toFloatArray(), tapY.toFloatArray(), geo, 1).firstOrNull() ?: return null
+        if (best.spatialCost > 0.5f * letters.length + 0.6f) return null
+        val fixed = matchCase(best.entry.display, typed)
+        return if (fixed == typed) null else fixed
+    }
+
+    // ---- helpers ----
+
+    /** Commits the composing word (optionally autocorrected) and returns what was committed. */
+    private fun commitWord(ic: InputConnection, autocorrect: Boolean): String {
+        val typed = composing.toString()
+        val word = (if (autocorrect && !fromGesture) autocorrection(typed) else null) ?: typed
+        ic.commitText(word, 1)
+        if (learnAllowed && prefs.learn) {
+            Core.learn(word, typed = !fromGesture && word == typed, userCapitalized = userCapitalized && word == typed)
+        }
+        resetWord()
+        return word
+    }
+
+    private fun resetWord() {
+        composing.setLength(0)
+        tapX.clear()
+        tapY.clear()
+        tapGeometry = null
+        fromGesture = false
+        autoSpaced = false
+        candidates = emptyList()
+        userCapitalized = false
+        suppressAutocorrect = false
+        snapshot = null
+    }
+
+    private fun markEdit() {
+        lastEditTime = SystemClock.uptimeMillis()
+    }
+
+    private fun updateAutoCaps() {
+        val ic = currentInputConnection
+        val info = currentInputEditorInfo
+        autoCaps = shift == SHIFT_OFF && composing.isEmpty() && ic != null && info != null &&
+            info.inputType != InputType.TYPE_NULL && ic.getCursorCapsMode(info.inputType) != 0
+        updateKeyboardState()
+    }
+
+    private fun updateKeyboardState() {
+        keyboard?.shiftState = shift
+        keyboard?.autoCaps = autoCaps
+    }
+
+    private fun needsSpaceAfter(c: Char): Boolean = !c.isWhitespace() && c !in "([{\"'“‘/@#-_—"
+
+    private fun applyCase(word: String, mode: Int): String = when (mode) {
+        CASE_ALL -> word.uppercase()
+        CASE_FIRST -> word.replaceFirstChar { it.uppercaseChar() }
+        else -> word
+    }
+
+    /** Gives [word] the capitalization pattern of what the user typed. */
+    private fun matchCase(word: String, typed: String): String = when {
+        typed.length > 1 && typed.all { !it.isLetter() || it.isUpperCase() } -> word.uppercase()
+        typed.firstOrNull()?.isUpperCase() == true -> word.replaceFirstChar { it.uppercaseChar() }
+        else -> word
+    }
+
+    companion object {
+        const val SHIFT_OFF = 0
+        const val SHIFT_ON = 1
+        const val SHIFT_LOCKED = 2
+        private const val CASE_NONE = 0
+        private const val CASE_FIRST = 1
+        private const val CASE_ALL = 2
+    }
+}

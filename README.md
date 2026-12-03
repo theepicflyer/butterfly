@@ -1,0 +1,70 @@
+# Butterfly
+
+A two-thumb swipe keyboard for Android foldables, built for the Pixel 10 Pro Fold and inspired by KeyMonk.
+
+When the phone is unfolded, the keyboard splits into two halves at the screen edges, with the gap over the hinge. Your left thumb swipes the left half and your right thumb swipes the right half, both at the same time. When folded, it is a normal full keyboard that you can swipe with one finger.
+
+![Unfolded: split layout with a two-thumb swipe in progress](docs/keyboard-unfolded.png)
+
+![Folded: full layout](docs/keyboard-folded.png)
+
+## Install
+
+1. Download `app-release.apk` (from the latest **Build APK** run under the repo's Actions tab, or build it yourself) and open it on the phone. Allow installs from that app if Android asks.
+2. Open **Butterfly** from the app drawer.
+3. Tap **Turn on Butterfly**, enable it, then come back and tap **Switch to Butterfly**.
+4. Try it in the test box on the same screen.
+
+Every build is signed with the same key (`keystore/debug.keystore`), so a newer APK installs over an older one.
+
+## How two-thumb swiping works
+
+- Each thumb traces only the letters on its own half, in order. For "the": the left thumb lands on T, the right thumb taps H, then the left thumb slides to E.
+- The order in which the thumbs reach their letters decides how the two halves interleave. "from" and "form" use the same keys per thumb; only the timing differs, and the keyboard tells them apart.
+- The word ends when both thumbs are off the screen. A space is added automatically.
+- A thumb can rest on a key while the other works, which also types a repeated letter ("people": the left thumb holds E).
+- Taps still work for typing letter by letter, with autocorrect. Backspace right after an autocorrection undoes it.
+- Backspace right after a swipe deletes the whole word.
+- Tap a suggestion to swap the word. Long-press a suggestion to stop it from appearing.
+- Slide along the space bar to move the cursor. Long-press space to switch keyboards. Long-press comma (or the gear in the suggestion bar) for settings.
+
+Left half: `q w e r t / a s d f g / z x c v`. Right half: `y u i o p / h j k l / b n m`.
+
+## Settings
+
+Split mode (auto when the screen is at least 600 dp wide, always, or never), width of each half, key height, how long both thumbs may be up mid-word, vibration, swipe trails, autocorrect, offensive-word filter, and word learning. Words you type twice that aren't in the dictionary are learned; names you capitalize twice stay capitalized.
+
+## How the decoder works
+
+Code: `app/src/main/java/io/github/theepicflyer/butterfly/decoder/`.
+
+1. Touches from the first finger down until every finger has been up for a short gap (90 ms by default) form one word. If no finger slid, they were taps.
+2. With two or more strokes, each stroke belongs to the thumb whose half it started on. A candidate word is split into its left-half letters and right-half letters; the left strokes must trace the left letters and the right strokes the right letters.
+3. Each stroke is compared with the ideal path through its letters' key centers using dynamic time warping. Extra terms check the start and end keys and penalize sharp turns with no key nearby (e.g. retracing E→R→E in "there").
+4. That spatial score is combined with word frequency (80,000 English words from [wordfreq](https://github.com/rspeer/wordfreq), see `tools/build_dictionary.py`).
+5. The best 40 are re-ranked by timing: for each place where the word switches thumbs, the earlier letter should have been reached before the later one.
+
+Accuracy on simulated noisy swipes (`DecoderAccuracyTest`):
+
+| | top-1 | top-3 |
+|---|---|---|
+| Two thumbs, split, common words | 93% | 97% |
+| Two thumbs, split, random words from the top 10k | 86% | 96% |
+| One finger, full layout, common words | 87% | 95% |
+
+Decoding takes about 3 ms per word on a desktop JVM.
+
+## Build
+
+Requires JDK 17+ and the Android SDK (platform 36).
+
+```
+./gradlew testDebugUnitTest   # decoder accuracy, touch handling, text editing
+./gradlew assembleRelease     # app/build/outputs/apk/release/app-release.apk
+```
+
+## Known gaps
+
+- Not yet tested on a physical device; tests run against simulated touches and a real Android text field under Robolectric.
+- English only. No emoji panel (long-press space to switch to another keyboard for emoji).
+- No next-word prediction; suggestions are for the current word.

@@ -1,0 +1,140 @@
+package io.github.theepicflyer.butterfly.decoder
+
+import java.io.BufferedReader
+import java.io.Reader
+import kotlin.math.ln
+
+/**
+ * Word list with unigram frequencies plus the user's own words.
+ *
+ * Entries are never removed (indices stay stable for the decoders); hiding a word sets
+ * [Entry.blocked] instead.
+ */
+class Lexicon {
+    class Entry(display: String, val letters: String, val basePrior: Float, val learned: Boolean) {
+        /** The form shown and committed, e.g. "don't" or "Ruan". */
+        var display: String = display
+
+        /** Hidden from gesture results and corrections (offensive or removed by the user). */
+        var blocked = false
+        var userBlocked = false
+
+        /** How many times the user has committed this word. */
+        var userCount = 0
+
+        /** Key index (0..25) of every letter. */
+        val keys: ByteArray = ByteArray(letters.length) { (letters[it] - 'a').toByte() }
+
+        /** Log-probability-like prior in nats; higher is more likely. */
+        val prior: Float
+            get() = basePrior + if (userCount > 0) USER_BOOST * ln(1f + userCount) else 0f
+    }
+
+    private val list = ArrayList<Entry>(90_000)
+    private val byKey = HashMap<String, Entry>(140_000)
+    private var sortedByLetters: IntArray? = null
+    private var byLength: Array<IntArray>? = null
+
+    val size: Int get() = list.size
+    operator fun get(i: Int): Entry = list[i]
+
+    /** Case-insensitive lookup by display form. */
+    fun find(word: String): Entry? = byKey[word.lowercase()]
+
+    /** Loads "word<TAB>zipf*100" lines. */
+    fun loadBase(reader: Reader) {
+        BufferedReader(reader).useLines { lines ->
+            for (line in lines) {
+                val tab = line.indexOf('\t')
+                if (tab <= 0) continue
+                val word = line.substring(0, tab)
+                val zipf = line.substring(tab + 1).trim().toIntOrNull() ?: continue
+                add(word, zipf / 100f * LN10, learned = false)
+            }
+        }
+    }
+
+    /** Adds a word, or returns the existing entry. Returns null if it has no a-z letters or other symbols. */
+    fun add(word: String, prior: Float, learned: Boolean): Entry? {
+        byKey[word.lowercase()]?.let { return it }
+        val letters = lettersOf(word) ?: return null
+        val e = Entry(word, letters, prior, learned)
+        list.add(e)
+        byKey[word.lowercase()] = e
+        sortedByLetters = null
+        byLength = null
+        return e
+    }
+
+    /** Entries whose letters start with [prefix], most likely first. */
+    fun completions(prefix: String, limit: Int, exclude: Set<String> = emptySet()): List<Entry> {
+        if (prefix.isEmpty()) return emptyList()
+        val sorted = sortedIndex()
+        var lo = 0
+        var hi = sorted.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (list[sorted[mid]].letters < prefix) lo = mid + 1 else hi = mid
+        }
+        val best = ArrayList<Entry>()
+        var i = lo
+        while (i < sorted.size) {
+            val e = list[sorted[i]]
+            if (!e.letters.startsWith(prefix)) break
+            if (!e.blocked && e.display !in exclude) {
+                best.add(e)
+                if (best.size > limit * 4) {
+                    best.sortByDescending { it.prior }
+                    while (best.size > limit) best.removeAt(best.size - 1)
+                }
+            }
+            i++
+        }
+        best.sortByDescending { it.prior }
+        return if (best.size > limit) best.subList(0, limit).toList() else best
+    }
+
+    /** Indices of entries with exactly [n] letters. */
+    fun withLetterCount(n: Int): IntArray {
+        var idx = byLength
+        if (idx == null) {
+            val buckets = Array(MAX_LEN + 1) { ArrayList<Int>() }
+            for (i in list.indices) {
+                val l = list[i].letters.length
+                if (l <= MAX_LEN) buckets[l].add(i)
+            }
+            idx = Array(MAX_LEN + 1) { buckets[it].toIntArray() }
+            byLength = idx
+        }
+        return if (n in 0..MAX_LEN) idx[n] else IntArray(0)
+    }
+
+    private fun sortedIndex(): IntArray {
+        sortedByLetters?.let { return it }
+        val s = list.indices.sortedWith(compareBy({ list[it].letters }, { it })).toIntArray()
+        sortedByLetters = s
+        return s
+    }
+
+    companion object {
+        const val LN10 = 2.302585f
+        const val MAX_LEN = 24
+
+        /** Extra prior (nats) per ln(1 + times used). */
+        const val USER_BOOST = 0.9f
+
+        /** Lowercase a-z letters of a word (apostrophes dropped), or null if it has other characters. */
+        fun lettersOf(word: String): String? {
+            val sb = StringBuilder(word.length)
+            for (ch in word) {
+                val c = ch.lowercaseChar()
+                when {
+                    c in 'a'..'z' -> sb.append(c)
+                    c == '\'' || c == '’' -> {}
+                    else -> return null
+                }
+            }
+            return if (sb.isEmpty() || sb.length > MAX_LEN) null else sb.toString()
+        }
+    }
+}
