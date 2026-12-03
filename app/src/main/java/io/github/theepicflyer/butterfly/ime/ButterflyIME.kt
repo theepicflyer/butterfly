@@ -13,6 +13,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.LinearLayout
@@ -30,12 +31,13 @@ import io.github.theepicflyer.butterfly.decoder.Stroke
  * letters build up composing text letter by letter.
  */
 open class ButterflyIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.Listener,
-    SharedPreferences.OnSharedPreferenceChangeListener {
+    EmojiPanel.Listener, SharedPreferences.OnSharedPreferenceChangeListener {
 
     private lateinit var prefs: Prefs
     private var root: LinearLayout? = null
     private var keyboard: KeyboardView? = null
     private var strip: SuggestionStrip? = null
+    private var emoji: EmojiPanel? = null
 
     // What the current field allows.
     private var gesturesAllowed = true
@@ -100,10 +102,13 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
     override fun onCreateInputView(): View {
         val kv = KeyboardView(this, this)
         val st = SuggestionStrip(this, this)
+        val ep = EmojiPanel(this, this, kv.haptics).apply { visibility = View.GONE }
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            clipChildren = false // key previews and popups reach over the suggestion strip
             addView(st, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             addView(kv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            addView(ep, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0))
             // Keep the keys clear of the navigation bar and of the hide/switch buttons the system
             // draws under a keyboard with gesture navigation.
             setOnApplyWindowInsetsListener { v, insets ->
@@ -117,6 +122,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         }
         keyboard = kv
         strip = st
+        emoji = ep
         root = layout
         applyPrefs()
         applyTheme()
@@ -133,6 +139,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         val t = KeyboardTheme.from(this)
         keyboard?.theme = t
         strip?.theme = t
+        emoji?.theme = t
         root?.setBackgroundColor(t.background)
     }
 
@@ -144,6 +151,10 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         kv.haptics.strength = prefs.vibration
         kv.trails = prefs.trails
         kv.graceMs = prefs.graceMs.toLong()
+        kv.longPressMs = prefs.longPressMs.toLong()
+        kv.keyPreview = prefs.keyPreview
+        kv.symbolHints = prefs.symbolHints
+        kv.numberRow = prefs.numberRow
         kv.rebuild()
     }
 
@@ -181,6 +192,8 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         phantomSpace = false
         undoAutocorrect = null
         shift = SHIFT_OFF
+        showEmoji(false)
+        deleteBefore = null
         val kv = keyboard ?: return
         kv.cancelSession()
         kv.gesturesEnabled = gesturesAllowed
@@ -397,6 +410,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
             Codes.SYMBOLS -> keyboard?.page = Page.SYMBOLS
             Codes.SYMBOLS2 -> keyboard?.page = Page.SYMBOLS2
             Codes.LETTERS -> keyboard?.page = Page.LETTERS
+            Codes.EMOJI -> showEmoji(true)
             else -> if (code > 0) onCharacter(ic, code)
         }
         if (code != Codes.SPACE) lastSpaceTime = 0
@@ -500,7 +514,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
             lastSpaceTime = 0
         } else {
             val before = ic.getTextBeforeCursor(2, 0)
-            if (now - lastSpaceTime < 600 && before != null && before.length == 2 && before[1] == ' ' &&
+            if (prefs.doubleSpacePeriod && now - lastSpaceTime < 600 && before != null && before.length == 2 && before[1] == ' ' &&
                 before[0].isLetterOrDigit()
             ) {
                 ic.deleteSurroundingText(1, 0)
@@ -547,6 +561,121 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         if (shift == SHIFT_ON) shift = SHIFT_OFF
         updateAutoCaps()
         updateSuggestions()
+    }
+
+    /** A character chosen from a long-press popup. */
+    override fun onText(text: String) {
+        val ic = currentInputConnection ?: return
+        markEdit()
+        undoAutocorrect = null
+        val cp = text.codePointAt(0)
+        if (text.codePointCount(0, text.length) == 1 && Character.isLetter(cp) && suggestionsAllowed) {
+            // An accented letter: part of the word being typed.
+            ic.beginBatchEdit()
+            startTypingWord(ic)
+            if (composing.isEmpty()) {
+                tapX.clear(); tapY.clear()
+                userCapitalized = false
+            }
+            composing.append(text)
+            ic.setComposingText(composing, 1)
+            ic.endBatchEdit()
+            if (shift == SHIFT_ON) shift = SHIFT_OFF
+            autoCaps = false
+            updateSuggestions()
+            updateKeyboardState()
+        } else if (text.codePointCount(0, text.length) == 1) {
+            onKey(cp)
+        } else {
+            if (composing.isNotEmpty()) commitWord(ic, autocorrect = false)
+            ic.commitText(text, 1)
+            updateAutoCaps()
+            updateSuggestions()
+        }
+    }
+
+    // Sliding left from delete: the text before the cursor when it began, the cursor's absolute
+    // position (-1 if the editor doesn't say), and how many characters are selected for deletion.
+    private var deleteBefore: String? = null
+    private var deleteBase = -1
+    private var deleteCount = 0
+
+    override fun onDeleteSelect(words: Int) {
+        val ic = currentInputConnection ?: return
+        markEdit()
+        if (deleteBefore == null) {
+            if (composing.isNotEmpty()) {
+                ic.finishComposingText()
+                resetWord()
+            }
+            phantomSpace = false
+            undoAutocorrect = null
+            deleteBefore = ic.getTextBeforeCursor(2000, 0)?.toString() ?: ""
+            val et = ic.getExtractedText(ExtractedTextRequest(), 0)
+            deleteBase = if (et != null && et.selectionStart >= 0) et.startOffset + maxOf(et.selectionStart, et.selectionEnd) else -1
+        }
+        val before = deleteBefore ?: return
+        var i = before.length
+        repeat(words) {
+            while (i > 0 && before[i - 1].isWhitespace()) i--
+            while (i > 0 && !before[i - 1].isWhitespace()) i--
+        }
+        deleteCount = before.length - i
+        if (deleteBase >= 0) ic.setSelection(deleteBase - deleteCount, deleteBase)
+    }
+
+    override fun onDeleteSelectEnd() {
+        val ic = currentInputConnection ?: return
+        markEdit()
+        if (deleteBefore != null && deleteCount > 0) {
+            ic.beginBatchEdit()
+            if (deleteBase >= 0) ic.setSelection(deleteBase, deleteBase)
+            ic.deleteSurroundingText(deleteCount, 0)
+            ic.endBatchEdit()
+        }
+        deleteBefore = null
+        deleteBase = -1
+        deleteCount = 0
+        updateAutoCaps()
+        updateSuggestions()
+    }
+
+    // ---- emoji ----
+
+    private fun showEmoji(show: Boolean) {
+        val kv = keyboard ?: return
+        val st = strip ?: return
+        val ep = emoji ?: return
+        if (show) {
+            kv.cancelSession()
+            ep.layoutParams = ep.layoutParams.apply { height = kv.height + st.height }
+            ep.open()
+        }
+        ep.visibility = if (show) View.VISIBLE else View.GONE
+        kv.visibility = if (show) View.GONE else View.VISIBLE
+        st.visibility = if (show) View.GONE else View.VISIBLE
+    }
+
+    override fun onEmoji(text: String) {
+        val ic = currentInputConnection ?: return
+        markEdit()
+        undoAutocorrect = null
+        ic.beginBatchEdit()
+        if (composing.isNotEmpty() && !fromGesture) commitWord(ic, autocorrect = true)
+        startTypingWord(ic) // settles a swiped word and any owed space
+        ic.commitText(text, 1)
+        ic.endBatchEdit()
+        updateAutoCaps()
+        updateSuggestions()
+    }
+
+    override fun onEmojiKey(code: Int) {
+        if (code == Codes.LETTERS) {
+            keyboard?.page = Page.LETTERS
+            showEmoji(false)
+        } else {
+            onKey(code)
+        }
     }
 
     // ---- suggestions ----
@@ -619,12 +748,23 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
     /** A better word for what was tapped, or null to keep it as typed. */
     private fun autocorrection(typed: String): String? {
         if (!autocorrectAllowed || !prefs.autocorrect || suppressAutocorrect || !Core.ready) return null
+        if (prefs.autoCaps && typed == typed.lowercase()) Core.capitalizedForm(typed)?.let { return it }
         val letters = Lexicon.lettersOf(typed) ?: return null
         if (letters.length < 2 || tapX.size != letters.length) return null
         val geo = tapGeometry ?: return null
         if (geo !== keyboard?.geometry) return null
         val known = Core.lexicon.find(typed)
         if (known != null && !known.blocked) return null
+        // Letters that spell a word exactly once apostrophes are added ("im" -> "I'm", "dont" -> "don't").
+        var exact: Lexicon.Entry? = null
+        for (i in Core.lexicon.withLetterCount(letters.length)) {
+            val e = Core.lexicon[i]
+            if (e.letters == letters && !e.blocked && (exact == null || e.prior > exact.prior)) exact = e
+        }
+        exact?.let { e ->
+            val fixed = matchCase(e.display, typed)
+            return if (fixed == typed) null else fixed
+        }
         val best = Core.corrector.correct(tapX.toFloatArray(), tapY.toFloatArray(), geo, 1).firstOrNull() ?: return null
         if (best.spatialCost > 0.5f * letters.length + 0.6f) return null
         val fixed = matchCase(best.entry.display, typed)
@@ -669,7 +809,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
     private fun updateAutoCaps() {
         val ic = currentInputConnection
         val info = currentInputEditorInfo
-        autoCaps = shift == SHIFT_OFF && composing.isEmpty() && ic != null && info != null &&
+        autoCaps = prefs.autoCaps && shift == SHIFT_OFF && composing.isEmpty() && ic != null && info != null &&
             info.inputType != InputType.TYPE_NULL && ic.getCursorCapsMode(info.inputType) != 0
         updateKeyboardState()
     }

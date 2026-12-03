@@ -213,6 +213,7 @@ class SettingsActivity : ComponentActivity() {
                     TryIt()
                     HowTo()
                     LayoutGroup()
+                    KeysGroup()
                     FeelGroup()
                     WordsGroup()
                     RecordingGroup()
@@ -355,6 +356,16 @@ class SettingsActivity : ComponentActivity() {
     }
 
     @Composable
+    private fun KeysGroup() {
+        Group("Keys") {
+            SwitchRow("Number row", "A row of digits above the letters.", Prefs.NUMBER_ROW, prefs.numberRow)
+            SwitchRow("Long-press for symbols", "Show the symbol each letter types when held.", Prefs.SYMBOL_HINTS, prefs.symbolHints)
+            SwitchRow("Popup on key press", "Show the letter above your finger.", Prefs.KEY_PREVIEW, prefs.keyPreview)
+            SliderRow("Long-press delay", null, prefs.longPressMs, 200..700, 25, " ms", Prefs.LONG_PRESS_MS)
+        }
+    }
+
+    @Composable
     private fun FeelGroup() {
         val context = LocalContext.current
         val haptics = remember { Haptics(context) }
@@ -377,6 +388,8 @@ class SettingsActivity : ComponentActivity() {
     private fun WordsGroup() {
         var confirm by remember { mutableStateOf(false) }
         Group("Words") {
+            SwitchRow("Auto-capitalization", "Capitalize the first word of each sentence, and \"I\".", Prefs.AUTO_CAPS, prefs.autoCaps)
+            SwitchRow("Double-space period", "Two spaces type a period and a space.", Prefs.DOUBLE_SPACE, prefs.doubleSpacePeriod)
             SwitchRow("Autocorrect tapped words", null, Prefs.AUTOCORRECT, prefs.autocorrect)
             SwitchRow("Block offensive words", "Keep swear words out of swipes and corrections.", Prefs.BLOCK_OFFENSIVE, prefs.blockOffensive)
             SwitchRow("Learn new words", "Words you type twice are added to the dictionary.", Prefs.LEARN, prefs.learn)
@@ -574,6 +587,8 @@ class SettingsActivity : ComponentActivity() {
             "Folded, it is a normal keyboard: swipe with one finger, or with two thumbs.",
             "Tap a suggestion to swap the word; long-press it to never see it again.",
             "Backspace right after a swipe deletes the whole word.",
+            "Hold a key for the symbol in its corner and accented letters; slide to pick one.",
+            "Slide left from backspace to delete whole words.",
             "Slide on the space bar to move the cursor. Long-press space to switch keyboards; long-press comma to open these settings.",
         )
     }

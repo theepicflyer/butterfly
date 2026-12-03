@@ -12,19 +12,28 @@ object Codes {
     const val SYMBOLS = -4
     const val LETTERS = -5
     const val SYMBOLS2 = -6
+    const val EMOJI = -7
     const val SPACE = ' '.code
 }
 
 /** A key in layout units: x/w in key widths, y/h in rows. [half] is 0 (left/whole) or 1 (right). */
 class KeySpec(val label: String, val code: Int, val half: Int, val x: Float, val y: Float, val w: Float = 1f) {
     val isLetter: Boolean get() = code in 'a'.code..'z'.code
+
+    /** Types a character (letters, digits, punctuation), as opposed to space and function keys. */
+    val isChar: Boolean get() = code > ' '.code
+
+    /** Small label in the corner: what a long press types first. */
+    var hint: String? = null
+
+    /** Characters offered by a long press, first one preselected. */
+    var popup: List<String> = emptyList()
 }
 
 enum class Page { LETTERS, SYMBOLS, SYMBOLS2 }
 
 /** Static key layouts: a split one for the unfolded screen and a full one for narrow screens. */
 object Layouts {
-    const val ROWS = 4
     const val SPLIT_UNITS = 5f
     const val FULL_UNITS = 10f
 
@@ -43,18 +52,45 @@ object Layouts {
         fun skip(w: Float): RowBuilder { x += w; return this }
     }
 
-    fun build(page: Page, split: Boolean): List<KeySpec> = if (split) buildSplit(page) else buildFull(page)
+    /**
+     * Keys for [page]. With [numberRow], the letters page gets a row of digits on top.
+     * Hints and long-press characters are filled in from [LETTER_HINTS], [ACCENTS] and [ALTERNATES].
+     */
+    fun build(page: Page, split: Boolean, numberRow: Boolean = false): List<KeySpec> {
+        val keys = if (split) buildSplit(page, numberRow) else buildFull(page, numberRow)
+        val digitsOnTop = numberRow && page == Page.LETTERS
+        for (k in keys) {
+            if (k.isLetter) {
+                val c = k.code.toChar()
+                val hint = LETTER_HINTS[c]
+                k.hint = if (digitsOnTop && hint != null && hint[0].isDigit()) null else hint
+                k.popup = listOfNotNull(hint) + (ACCENTS[c]?.split(' ') ?: emptyList())
+            } else if (k.isChar) {
+                k.popup = ALTERNATES[k.label]?.split(' ') ?: emptyList()
+                if (k.label == "'") k.hint = "\""
+            }
+        }
+        return keys
+    }
 
-    private fun buildSplit(page: Page): List<KeySpec> {
+    /** Number of rows on [page]. */
+    fun rows(page: Page, numberRow: Boolean): Int = if (numberRow && page == Page.LETTERS) 5 else 4
+
+    private fun buildSplit(page: Page, numberRow: Boolean): List<KeySpec> {
         val out = ArrayList<KeySpec>()
-        fun l(y: Int) = RowBuilder(0, y.toFloat())
-        fun r(y: Int) = RowBuilder(1, y.toFloat())
+        val top = if (numberRow && page == Page.LETTERS) 1 else 0
+        fun l(y: Int) = RowBuilder(0, (y + top).toFloat())
+        fun r(y: Int) = RowBuilder(1, (y + top).toFloat())
+        if (top == 1) {
+            out.addAll(RowBuilder(0, 0f).chars("1 2 3 4 5").keys)
+            out.addAll(RowBuilder(1, 0f).chars("6 7 8 9 0").keys)
+        }
         val rows: List<RowBuilder> = when (page) {
             Page.LETTERS -> listOf(
                 l(0).chars("q w e r t"),
                 l(1).chars("a s d f g"),
                 l(2).key("shift", Codes.SHIFT).chars("z x c v"),
-                l(3).key("?123", Codes.SYMBOLS).key(",").key("space", Codes.SPACE, 3f),
+                l(3).key("?123", Codes.SYMBOLS).key(",").key("emoji", Codes.EMOJI).key("space", Codes.SPACE, 2f),
                 r(0).chars("y u i o p"),
                 r(1).chars("h j k l '"),
                 r(2).chars("b n m").key("del", Codes.DELETE, 2f),
@@ -85,17 +121,20 @@ object Layouts {
         return out
     }
 
-    private fun buildFull(page: Page): List<KeySpec> {
-        fun row(y: Int) = RowBuilder(0, y.toFloat())
+    private fun buildFull(page: Page, numberRow: Boolean): List<KeySpec> {
+        val top = if (numberRow && page == Page.LETTERS) 1 else 0
+        fun row(y: Int) = RowBuilder(0, (y + top).toFloat())
         val bottom = { label: String, code: Int ->
             row(3).key(label, code, 1.5f).key(",").key("space", Codes.SPACE, 5f).key(".").key("enter", Codes.ENTER, 1.5f)
         }
         val rows: List<RowBuilder> = when (page) {
-            Page.LETTERS -> listOf(
+            Page.LETTERS -> listOfNotNull(
+                if (top == 1) RowBuilder(0, 0f).chars("1 2 3 4 5 6 7 8 9 0") else null,
                 row(0).chars("q w e r t y u i o p"),
                 row(1).skip(0.5f).chars("a s d f g h j k l"),
                 row(2).key("shift", Codes.SHIFT, 1.5f).chars("z x c v b n m").key("del", Codes.DELETE, 1.5f),
-                bottom("?123", Codes.SYMBOLS),
+                row(3).key("?123", Codes.SYMBOLS, 1.5f).key(",").key("emoji", Codes.EMOJI)
+                    .key("space", Codes.SPACE, 4f).key(".").key("enter", Codes.ENTER, 1.5f),
             )
             Page.SYMBOLS -> listOf(
                 row(0).chars("1 2 3 4 5 6 7 8 9 0"),
@@ -112,6 +151,42 @@ object Layouts {
         }
         return rows.flatMap { it.keys }
     }
+
+    /** Gboard's long-press symbols for each letter. */
+    val LETTER_HINTS: Map<Char, String> = mapOf(
+        'q' to "1", 'w' to "2", 'e' to "3", 'r' to "4", 't' to "5",
+        'y' to "6", 'u' to "7", 'i' to "8", 'o' to "9", 'p' to "0",
+        'a' to "@", 's' to "#", 'd' to "$", 'f' to "_", 'g' to "&",
+        'h' to "-", 'j' to "+", 'k' to "(", 'l' to ")",
+        'z' to "*", 'x' to "\"", 'c' to "'", 'v' to ":", 'b' to ";", 'n' to "!", 'm' to "?",
+    )
+
+    /** Accented letters offered after the symbol. */
+    val ACCENTS: Map<Char, String> = mapOf(
+        'a' to "à á â ä æ ã å ā",
+        'c' to "ç ć č",
+        'e' to "è é ê ë ē ė ę",
+        'i' to "î ï í ī į ì",
+        'l' to "ł",
+        'n' to "ñ ń",
+        'o' to "ô ö ò ó œ ø ō õ",
+        's' to "ß ś š",
+        'u' to "û ü ù ú ū",
+        'y' to "ÿ",
+        'z' to "ž ź ż",
+    )
+
+    /** Long-press characters for punctuation, digits and symbols, keyed by key label. */
+    val ALTERNATES: Map<String, String> = mapOf(
+        "." to "? ! , ' \" : ; - / @ & # ( ) % + = … *",
+        "'" to "\" ‘ ’ “ ” ‚ „ `",
+        "1" to "¹ ½ ⅓ ¼ ⅛", "2" to "² ⅔", "3" to "³ ¾ ⅜", "4" to "⁴", "5" to "⅝",
+        "7" to "⅞", "0" to "ⁿ ∅",
+        "$" to "¢ € £ ¥ ₹ ₩ ₱", "-" to "– — _ ·", "+" to "±", "(" to "< { [", ")" to "> } ]",
+        "*" to "† ‡ ★", "\"" to "„ “ ” « »", "!" to "¡", "?" to "¿", "%" to "‰",
+        "=" to "≠ ≈ ∞", "/" to "\\", "&" to "§", "#" to "№", "•" to "♣ ♠ ♪ ♥ ♦",
+        "^" to "← ↑ ↓ →", "°" to "′ ″", "<" to "≤ « ‹", ">" to "≥ » ›", "€" to "£ $ ¥ ¢",
+    )
 }
 
 /** A key placed in view pixels. */
@@ -175,7 +250,8 @@ class KeyboardModel(
     companion object {
         /**
          * @param width view width in px
-         * @param keyH row height in px
+         * @param letterRowH height of a letters-page row in px; pages with fewer rows get taller
+         *   rows so every page has the same height
          * @param halfFraction width of each split half as a fraction of [width]
          * @param edgePad horizontal padding at the screen edges in px
          * @param topPad vertical padding above the first row in px
@@ -184,13 +260,16 @@ class KeyboardModel(
             page: Page,
             split: Boolean,
             width: Float,
-            keyH: Float,
+            letterRowH: Float,
             halfFraction: Float,
             edgePad: Float,
             topPad: Float,
             bottomPad: Float,
+            numberRow: Boolean = false,
         ): KeyboardModel {
-            val specs = Layouts.build(page, split)
+            val specs = Layouts.build(page, split, numberRow)
+            val totalH = letterRowH * Layouts.rows(Page.LETTERS, numberRow)
+            val keyH = totalH / Layouts.rows(page, numberRow)
             val placed = ArrayList<PlacedKey>(specs.size)
             val keyW: Float
             if (split) {
@@ -210,7 +289,7 @@ class KeyboardModel(
                     placed.add(PlacedKey(s, l, t, l + s.w * keyW, t + keyH))
                 }
             }
-            val height = topPad + Layouts.ROWS * keyH + bottomPad
+            val height = topPad + totalH + bottomPad
             return KeyboardModel(placed, keyW, keyH, width, height, split, page)
         }
     }

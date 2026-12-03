@@ -44,6 +44,12 @@ class KeyboardViewTest {
         override fun onKey(code: Int) { keys.add(code) }
         override fun onKeyLongPress(code: Int) {}
         override fun onCursorMove(steps: Int) {}
+        val texts = ArrayList<String>()
+        val deleteSelects = ArrayList<Int>()
+        var deleteEnds = 0
+        override fun onText(text: String) { texts.add(text) }
+        override fun onDeleteSelect(words: Int) { deleteSelects.add(words) }
+        override fun onDeleteSelectEnd() { deleteEnds++ }
     }
 
     /** Builds multi-pointer MotionEvents. */
@@ -205,6 +211,75 @@ class KeyboardViewTest {
     }
 
     @Test
+    fun holdingALetterOffersItsSymbolAndAccents() {
+        val rec = Recorder()
+        val kv = keyboard(2076, rec)
+        val touch = Touch(kv)
+        val looper = shadowOf(Looper.getMainLooper())
+        val q = kv.keyFor('q'.code)!!
+        touch.press(0, q.cx, q.cy, 1000)
+        looper.idleFor(Duration.ofMillis(400))
+        touch.release(0, 1400)
+        assertEquals(listOf("1"), rec.texts)
+
+        val e = kv.keyFor('e'.code)!!
+        touch.press(0, e.cx, e.cy, 2000)
+        looper.idleFor(Duration.ofMillis(400))
+        touch.slide(0, e.cx + (e.right - e.left), e.cy, 2400, 2480) // one cell right: è
+        touch.release(0, 2500)
+        assertEquals(listOf("1", "è"), rec.texts)
+        looper.idleFor(Duration.ofMillis(300))
+        assertTrue(rec.gestures.isEmpty())
+        assertTrue(rec.taps.none { it.trim('.').isNotEmpty() })
+    }
+
+    @Test
+    fun aThumbRestingDuringATwoThumbWordOpensNoPopup() {
+        val rec = Recorder()
+        val kv = keyboard(2076, rec)
+        val touch = Touch(kv)
+        val looper = shadowOf(Looper.getMainLooper())
+        val (tx, ty) = kv.center('t')
+        val (hx, hy) = kv.center('h')
+        val (ex, ey) = kv.center('e')
+        touch.press(0, tx, ty, 1000)
+        touch.press(1, hx, hy, 1050)
+        touch.release(1, 1100)
+        looper.idleFor(Duration.ofMillis(500)) // left thumb still resting on T
+        touch.slide(0, ex, ey, 1500, 1600)
+        touch.release(0, 1620)
+        looper.idleFor(Duration.ofMillis(300))
+        assertTrue(rec.texts.isEmpty())
+        assertEquals(1, rec.gestures.size)
+    }
+
+    @Test
+    fun numberRowKeepsEveryPageTheSameHeight() {
+        val letters = KeyboardModel.place(Page.LETTERS, true, 2076f, 140f, 0.34f, 8f, 0f, 0f, numberRow = true)
+        val symbols = KeyboardModel.place(Page.SYMBOLS, true, 2076f, 140f, 0.34f, 8f, 0f, 0f, numberRow = true)
+        assertEquals(letters.height, symbols.height, 0.01f)
+        assertEquals(0f, letters.keys.first { it.code == '1'.code }.top, 0.01f)
+        assertEquals(140f, letters.keys.first { it.code == 'q'.code }.top, 0.01f)
+        assertEquals(null, letters.keys.first { it.code == 'q'.code }.spec.hint) // digits are on top already
+        assertEquals("@", letters.keys.first { it.code == 'a'.code }.spec.hint)
+    }
+
+    @Test
+    fun slidingLeftFromDeleteSelectsWords() {
+        val rec = Recorder()
+        val kv = keyboard(2076, rec)
+        val touch = Touch(kv)
+        val del = kv.keyFor(Codes.DELETE)!!
+        val keyW = kv.keyFor('q'.code)!!.let { it.right - it.left }
+        touch.press(0, del.cx, del.cy, 1000)
+        touch.slide(0, del.cx - keyW * 1.5f, del.cy, 1010, 1200)
+        touch.release(0, 1210)
+        assertEquals(listOf(Codes.DELETE), rec.keys) // the press itself deletes one character
+        assertEquals(listOf(1, 2), rec.deleteSelects)
+        assertEquals(1, rec.deleteEnds)
+    }
+
+    @Test
     fun screenshots() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         val out = File("build/screenshots").apply { mkdirs() }
@@ -235,6 +310,46 @@ class KeyboardViewTest {
             val bmp = Bitmap.createBitmap(width, root.measuredHeight, Bitmap.Config.ARGB_8888)
             root.draw(Canvas(bmp))
             File(out, "keyboard-$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            touch.release(0, 1500)
+            touch.release(1, 1500)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
+
+            // A tap preview on L, then holding E (long-press popup).
+            root.clipChildren = false
+            kv.numberRow = true
+            root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
+            root.layout(0, 0, width, root.measuredHeight)
+            touch.press(1, c('l').first, c('l').second, 2000)
+            val bmp1 = Bitmap.createBitmap(width, root.measuredHeight, Bitmap.Config.ARGB_8888)
+            root.draw(Canvas(bmp1))
+            File(out, "keyboard-$name-numbers-preview.png").outputStream().use { bmp1.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            touch.release(1, 2050)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
+            kv.numberRow = false
+            root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
+            root.layout(0, 0, width, root.measuredHeight)
+            val e = c('e')
+            touch.press(0, e.first, e.second, 3000)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400))
+            touch.move(0, e.first + kv.keyFor('e'.code)!!.let { it.right - it.left } * 2, e.second, 3400)
+            touch.press(1, c('l').first, c('l').second, 3410)
+            val bmp2 = Bitmap.createBitmap(width, root.measuredHeight, Bitmap.Config.ARGB_8888)
+            root.draw(Canvas(bmp2))
+            File(out, "keyboard-$name-popup.png").outputStream().use { bmp2.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            touch.release(1, 3450)
+            touch.release(0, 3460)
+
+            // Emoji panel at the same size.
+            val panel = EmojiPanel(ctx, object : EmojiPanel.Listener {
+                override fun onEmoji(text: String) {}
+                override fun onEmojiKey(code: Int) {}
+            }, kv.haptics)
+            panel.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(root.measuredHeight, View.MeasureSpec.EXACTLY))
+            panel.layout(0, 0, width, root.measuredHeight)
+            panel.open()
+            val bmp3 = Bitmap.createBitmap(width, root.measuredHeight, Bitmap.Config.ARGB_8888)
+            panel.draw(Canvas(bmp3))
+            File(out, "emoji-$name.png").outputStream().use { bmp3.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
     }
 }

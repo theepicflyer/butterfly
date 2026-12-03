@@ -121,6 +121,46 @@ class EditingTest {
     }
 
     @Test
+    fun longPressCharacters() {
+        tap("caf")
+        ime.onText("é")
+        ime.onKey(Codes.SPACE)
+        assertEquals("Café ", text)
+        tap("ok")
+        ime.onText("!")
+        assertEquals("Café ok!", text)
+    }
+
+    @Test
+    fun loneIIsCapitalized() {
+        tap("hi")
+        ime.onKey(Codes.SPACE)
+        tap("i")
+        ime.onKey(Codes.SPACE)
+        tap("im")
+        ime.onKey(Codes.SPACE)
+        assertEquals("Hi I I'm ", text)
+    }
+
+    @Test
+    fun slidingFromDeleteRemovesWholeWords() {
+        swipe("hello")
+        swipe("world")
+        swipe("today")
+        ime.onDeleteSelect(1)
+        ime.onDeleteSelect(2)
+        ime.onDeleteSelectEnd()
+        assertEquals("Hello ", text)
+    }
+
+    @Test
+    fun emojiAfterASwipedWordGetsASpace() {
+        swipe("hello")
+        ime.onEmoji("😀")
+        assertEquals("Hello 😀", text)
+    }
+
+    @Test
     fun recordsSwipesOnlyWhenTurnedOn() {
         val file = SwipeLog.file(ime)
         SwipeLog.delete(ime)

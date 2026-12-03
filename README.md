@@ -26,13 +26,16 @@ Every build is signed with the same key (`keystore/debug.keystore`), so a newer 
 - Taps still work for typing letter by letter, with autocorrect. Backspace right after an autocorrection undoes it.
 - Backspace right after a swipe deletes the whole word.
 - Tap a suggestion to swap the word. Long-press a suggestion to stop it from appearing.
+- Hold a key for the symbol in its corner (digits on the top row, `@#$_&-+()` and `*"':;!?` below) and accented letters; slide to pick. Hold period for more punctuation, and symbol keys for their variants (½, €, ±, «…).
+- Slide left from backspace to select whole words; lift to delete them.
+- The ☺ key opens emoji (recently used first).
 - Slide along the space bar to move the cursor. Long-press space to switch keyboards. Long-press comma (or the gear in the suggestion bar) for settings.
 
 Left half: `q w e r t / a s d f g / z x c v`. Right half: `y u i o p / h j k l / b n m`.
 
 ## Settings
 
-Split mode (auto when the screen is at least 600 dp wide, always, or never), width of each half, key height, how long both thumbs may be up mid-word, vibration strength (off, light, medium, strong) and a double tick when a swiped word is recognized, swipe trails, autocorrect, offensive-word filter, and word learning. Words you type twice that aren't in the dictionary are learned; names you capitalize twice stay capitalized.
+Number row, long-press symbol hints, popup on key press, long-press delay, auto-capitalization (follows each app's sentence-caps setting; also "i" → "I"), double-space period, split mode (auto when the screen is at least 600 dp wide, always, or never), width of each half, key height, how long both thumbs may be up mid-word, vibration strength (off, light, medium, strong) and a double tick when a swiped word is recognized, swipe trails, autocorrect, offensive-word filter, and word learning. Words you type twice that aren't in the dictionary are learned; names you capitalize twice stay capitalized.
 
 ## Privacy and swipe recording
 
@@ -78,5 +81,5 @@ Requires JDK 17+ and the Android SDK (platform 36). The settings screen uses Jet
 ## Known gaps
 
 - Tuned on simulated swipes; real recordings (see above) are the next step.
-- English only. No emoji panel (long-press space to switch to another keyboard for emoji).
-- No next-word prediction; suggestions are for the current word.
+- English only. No emoji search, skin tones, GIFs, clipboard or voice typing (long-press space to switch to Gboard for those).
+- No next-word prediction or emoji suggestions; suggestions are for the current word.

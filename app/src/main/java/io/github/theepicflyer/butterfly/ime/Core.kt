@@ -28,6 +28,12 @@ class Prefs(context: Context) {
     val autocorrect: Boolean get() = sp.getBoolean(AUTOCORRECT, true)
     val blockOffensive: Boolean get() = sp.getBoolean(BLOCK_OFFENSIVE, true)
     val learn: Boolean get() = sp.getBoolean(LEARN, true)
+    val autoCaps: Boolean get() = sp.getBoolean(AUTO_CAPS, true)
+    val doubleSpacePeriod: Boolean get() = sp.getBoolean(DOUBLE_SPACE, true)
+    val keyPreview: Boolean get() = sp.getBoolean(KEY_PREVIEW, true)
+    val symbolHints: Boolean get() = sp.getBoolean(SYMBOL_HINTS, true)
+    val numberRow: Boolean get() = sp.getBoolean(NUMBER_ROW, false)
+    val longPressMs: Int get() = sp.getInt(LONG_PRESS_MS, 350)
 
     companion object {
         const val NAME = "butterfly"
@@ -43,6 +49,13 @@ class Prefs(context: Context) {
         const val AUTOCORRECT = "autocorrect"
         const val BLOCK_OFFENSIVE = "block_offensive"
         const val LEARN = "learn"
+        const val AUTO_CAPS = "auto_caps"
+        const val DOUBLE_SPACE = "double_space_period"
+        const val KEY_PREVIEW = "key_preview"
+        const val SYMBOL_HINTS = "symbol_hints"
+        const val NUMBER_ROW = "number_row"
+        const val LONG_PRESS_MS = "long_press_ms"
+        const val RECENT_EMOJI = "recent_emoji"
     }
 }
 
@@ -250,6 +263,15 @@ object Core {
     }
 
     private val DUMMY_GEOMETRY = KeyGeometry(FloatArray(26), FloatArray(26))
+
+    /** The always-capitalized form of [word] ("i" -> "I", "monday" -> "Monday"), or null. */
+    fun capitalizedForm(word: String): String? {
+        val fixed = DISPLAY_FIXES[word.lowercase()] ?: return null
+        return if (fixed != word && fixed !in NOT_AUTO_FIXED) fixed else null
+    }
+
+    /** Brand names that are also everyday words, left as typed. */
+    private val NOT_AUTO_FIXED = setOf("Google", "Android", "Pixel", "OK")
 
     /** Words that are always capitalized. */
     private val DISPLAY_FIXES: Map<String, String> = (

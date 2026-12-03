@@ -15,6 +15,7 @@ import android.view.View
 import io.github.theepicflyer.butterfly.decoder.KeyGeometry
 import io.github.theepicflyer.butterfly.decoder.Stroke
 import kotlin.math.abs
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -25,6 +26,10 @@ import kotlin.math.roundToInt
  * ends once every finger has been up for [graceMs]. If no finger slid, the touches were taps
  * and are reported live through [Listener.onTaps]. If any finger slid, the whole session is
  * one swiped word, reported through [Listener.onGesture] with every stroke (both thumbs).
+ *
+ * Holding a key still opens a row of extra characters (the hint in the key's corner first);
+ * sliding picks one and lifting types it. Popups and key previews are drawn above the view's
+ * top edge, over the suggestion strip, so the parent must not clip children.
  */
 @SuppressLint("ViewConstructor")
 class KeyboardView(context: Context, private val listener: Listener) : View(context) {
@@ -44,6 +49,15 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
 
         /** Space bar slid left/right by [steps] characters. */
         fun onCursorMove(steps: Int)
+
+        /** A character picked from a long-press popup. */
+        fun onText(text: String) {}
+
+        /** Sliding left from delete: select this many words before the cursor (0 = none). */
+        fun onDeleteSelect(words: Int) {}
+
+        /** The finger sliding from delete lifted: delete what is selected. */
+        fun onDeleteSelectEnd() {}
     }
 
     class Tap(val ch: Char, val ux: Float, val uy: Float, val downTime: Long)
@@ -55,6 +69,19 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     val haptics = Haptics(context)
     var trails = true
     var graceMs = 90L
+
+    /** Hold time before a long-press popup opens. */
+    var longPressMs = 350L
+
+    /** Show a bubble with the character above a pressed key. */
+    var keyPreview = true
+
+    /** Show long-press characters in the corner of letter keys. */
+    var symbolHints = true
+        set(value) { if (field != value) { field = value; invalidate() } }
+
+    var numberRow = false
+        set(value) { if (field != value) { field = value; rebuild() } }
 
     /** When false (password fields), sliding a finger never makes a swipe. */
     var gesturesEnabled = true
@@ -105,11 +132,12 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         model?.let { if (it.width == width.toFloat() && it.split == split && it.page == page) return it }
         val m = KeyboardModel.place(
             page, split, width.toFloat(),
-            keyH = keyHeightDp * density,
+            letterRowH = keyHeightDp * density,
             halfFraction = halfFraction,
             edgePad = 3 * density,
             topPad = 4 * density,
             bottomPad = 4 * density,
+            numberRow = numberRow,
         )
         model = m
         return m
@@ -134,6 +162,8 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         var cursorMode = false
         var cursorAnchor = x0
         var longFired = false
+        var deleteMode = false
+        var deleteWords = 0
         var lastX = x0
         var lastY = y0
         val side: Int get() = if (isLetter) KeyGeometry.SIDE[key.code - 'a'.code] else 0
@@ -157,6 +187,25 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     private var fading: List<Ptr> = emptyList()
     private var fadeStart = 0L
 
+    /** An open long-press popup. Row 0 is nearest the key. */
+    private class Popup(
+        val ptr: Ptr,
+        val items: List<String>,
+        val left: Float,
+        val bottom: Float,
+        val cellW: Float,
+        val cellH: Float,
+        val perRow: Int,
+        val x0: Float,
+        val y0: Float,
+    ) {
+        var selected = 0
+        var moved = false
+        val rows: Int get() = (items.size + perRow - 1) / perRow
+    }
+
+    private var popup: Popup? = null
+
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
@@ -171,7 +220,6 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                     }
                 }
                 for (i in 0 until e.pointerCount) move(e.getPointerId(i), e.getX(i), e.getY(i), e.eventTime)
-                invalidate()
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
                 val i = e.actionIndex
@@ -179,12 +227,20 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             }
             MotionEvent.ACTION_CANCEL -> cancelSession()
         }
+        invalidateAll()
         return true
+    }
+
+    /** Redraws this view and the strip area above it, where popups and previews are drawn. */
+    private fun invalidateAll() {
+        invalidate()
+        (parent as? View)?.invalidate()
     }
 
     private fun down(id: Int, x: Float, y: Float, t: Long) {
         val m = model ?: return
         val key = m.keyAt(x, y) ?: return
+        if (popup != null) return // one finger at a time while choosing from a popup
         val p = Ptr(id, key, t, x, y)
         p.add(x, y, t)
         pointers[id] = p
@@ -193,6 +249,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             handler.removeCallbacks(finalizeRunnable)
             val s = session ?: Session().also { session = it }
             s.strokes.add(p)
+            if (key.spec.popup.isNotEmpty()) handler.postDelayed(LongPressPopup(p), longPressMs)
         } else {
             when (key.code) {
                 Codes.DELETE -> {
@@ -201,9 +258,9 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                 }
                 Codes.SHIFT -> listener.onKey(Codes.SHIFT)
                 Codes.SPACE, ','.code -> handler.postDelayed(LongPress(p), 450)
+                else -> if (key.spec.popup.isNotEmpty()) handler.postDelayed(LongPressPopup(p), longPressMs)
             }
         }
-        invalidate()
     }
 
     private fun move(id: Int, x: Float, y: Float, t: Long) {
@@ -211,6 +268,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         if (p.ts.isNotEmpty() && t < p.ts[p.ts.size - 1]) return
         p.add(x, y, t)
         val m = model ?: return
+        popup?.let { if (it.ptr === p) { choose(it, x, y); return } }
         val d = hypot(x - p.x0, y - p.y0)
         if (p.isLetter) {
             if (!p.slid && gesturesEnabled && d > m.keyW * TAP_SLOP) {
@@ -231,6 +289,17 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                     p.cursorAnchor += n * step
                 }
             }
+        } else if (p.key.code == Codes.DELETE) {
+            val dx = x - p.x0
+            if (!p.deleteMode && session == null && dx < -m.keyW * 0.6f) p.deleteMode = true
+            if (p.deleteMode) {
+                val n = floor(-dx / (m.keyW * 0.6f)).toInt().coerceAtLeast(0)
+                if (n != p.deleteWords) {
+                    p.deleteWords = n
+                    haptics.repeat()
+                    listener.onDeleteSelect(n)
+                }
+            }
         } else if (d > m.keyW * 1.2f) {
             p.cancelled = true
         }
@@ -240,6 +309,17 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         val p = pointers.remove(id) ?: return
         if (p.ts.isEmpty() || t >= p.ts[p.ts.size - 1]) p.add(x, y, t)
         p.done = true
+        popup?.let {
+            if (it.ptr === p) {
+                popup = null
+                listener.onText(it.items[it.selected])
+                return
+            }
+        }
+        if (p.deleteMode) {
+            listener.onDeleteSelectEnd()
+            return
+        }
         if (p.isLetter) {
             val s = session
             if (s != null && s.strokes.all { it.done }) {
@@ -253,7 +333,6 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                 else -> fire(p.key.code)
             }
         }
-        invalidate()
     }
 
     /** Runs a key now, or after the word in progress has been handled. */
@@ -307,13 +386,14 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         session = null
         pointers.clear()
         queued.clear()
+        popup = null
         if (s != null && !s.swiped) listener.onTaps(tapsOf(s), sessionDone = true)
-        invalidate()
+        invalidateAll()
     }
 
     private inner class RepeatDelete(val p: Ptr) : Runnable {
         override fun run() {
-            if (pointers[p.id] !== p || p.cancelled) return
+            if (pointers[p.id] !== p || p.cancelled || p.deleteMode) return
             haptics.repeat()
             fire(Codes.DELETE)
             handler.postDelayed(this, 50)
@@ -329,10 +409,59 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         }
     }
 
+    /** Opens the long-press popup for a finger held still on a key. */
+    private inner class LongPressPopup(val p: Ptr) : Runnable {
+        override fun run() {
+            if (pointers[p.id] !== p || p.slid || p.cancelled || p.done || popup != null) return
+            val m = model ?: return
+            // With symbol hints off, a held letter offers only its accents (as in Gboard).
+            val base = if (p.isLetter && !symbolHints) p.key.spec.popup.drop(1) else p.key.spec.popup
+            if (base.isEmpty()) return
+            if (p.isLetter) {
+                // Not while the other thumb is down: a resting thumb is part of a swipe.
+                val s = session ?: return
+                if (pointers.size != 1 || s.swiped) return
+                // Nor if another finger touched while this one was down (a two-thumb word).
+                if (s.strokes.any { it !== p && it.ts.last() >= p.downTime }) return
+                s.strokes.remove(p)
+                handler.removeCallbacks(finalizeRunnable)
+                finalizeSession() // earlier taps of this word, if any
+            } else if (session != null) {
+                return
+            }
+            val upper = shiftState != 0 || autoCaps // after earlier taps were applied
+            val items = base.map { c ->
+                if (upper && p.isLetter) c.uppercase().takeIf { it.length == c.length } ?: c else c
+            }
+            val k = p.key
+            val cellW = minOf(m.keyW, 64 * density)
+            val cellH = m.keyH * 0.85f
+            val perRow = minOf(items.size, 8)
+            val w = perRow * cellW
+            val left = (k.cx - cellW / 2).coerceIn(2 * density, maxOf(2 * density, width - w - 2 * density))
+            p.longFired = true
+            popup = Popup(p, items, left, k.top + m.keyH * 0.15f, cellW, cellH, perRow, p.lastX, p.lastY)
+            haptics.longPress()
+            invalidateAll()
+        }
+    }
+
+    private fun choose(pp: Popup, x: Float, y: Float) {
+        val m = model ?: return
+        if (!pp.moved && hypot(x - pp.x0, y - pp.y0) < m.keyW * 0.15f) return
+        pp.moved = true
+        val col = floor((x - pp.left) / pp.cellW).toInt().coerceIn(0, pp.perRow - 1)
+        val row = floor((pp.bottom - y) / pp.cellH).toInt().coerceIn(0, pp.rows - 1)
+        val i = minOf(row * pp.perRow + col, pp.items.size - 1)
+        if (i != pp.selected) pp.selected = i
+    }
+
     // ---- drawing ----
 
     private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
+    private val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.RIGHT }
+    private val bubblePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val trailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
@@ -349,12 +478,12 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         val upper = shiftState != 0 || autoCaps
         val pressed = HashSet<PlacedKey>()
         for (p in pointers.values) {
-            if (p.isLetter) m.keyAt(p.lastX, p.lastY)?.let { if (!p.slid) pressed.add(it) } else pressed.add(p.key)
+            if (p.isLetter && !p.longFired) m.keyAt(p.lastX, p.lastY)?.let { if (!p.slid) pressed.add(it) } else pressed.add(p.key)
         }
         for (k in m.keys) {
             val code = k.code
             val isFn = code == Codes.SHIFT || code == Codes.DELETE || code == Codes.SYMBOLS ||
-                code == Codes.LETTERS || code == Codes.SYMBOLS2
+                code == Codes.LETTERS || code == Codes.SYMBOLS2 || code == Codes.EMOJI
             val isEnter = code == Codes.ENTER
             val shiftLit = code == Codes.SHIFT && shiftState != 0
             keyPaint.color = when {
@@ -369,6 +498,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             val label: String
             var size = m.keyH * 0.40f
             when (code) {
+                Codes.EMOJI -> { label = "☺\uFE0E"; size = m.keyH * 0.42f }
                 Codes.SHIFT -> { label = if (shiftState == 2) "⇪" else "⇧"; size = m.keyH * 0.42f }
                 Codes.DELETE -> { label = "⌫"; size = m.keyH * 0.38f }
                 Codes.ENTER -> { label = enterLabel; size = if (enterLabel.length > 1) m.keyH * 0.28f else m.keyH * 0.40f }
@@ -379,11 +509,67 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             if (label.isEmpty()) continue
             textPaint.color = if (isEnter || shiftLit) theme.onAccent else theme.text
             textPaint.textSize = size
-            textPaint.typeface = if (k.spec.isLetter) Typeface.DEFAULT else Typeface.DEFAULT_BOLD
+            textPaint.typeface = if (k.spec.isLetter || k.spec.label[0].isDigit()) Typeface.DEFAULT else Typeface.DEFAULT_BOLD
             val ty = rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2
             canvas.drawText(label, rect.centerX(), ty, textPaint)
+            val hint = k.spec.hint
+            if (symbolHints && hint != null) {
+                hintPaint.color = theme.textDim
+                hintPaint.textSize = m.keyH * 0.2f
+                canvas.drawText(hint, rect.right - 5 * density, rect.top + hintPaint.textSize + 2 * density, hintPaint)
+            }
         }
         if (trails) drawTrails(canvas, m)
+        drawPreviews(canvas, m, upper)
+        popup?.let { drawPopup(canvas, it, m) }
+    }
+
+    /** A bubble with the character above each key being tapped. */
+    private fun drawPreviews(canvas: Canvas, m: KeyboardModel, upper: Boolean) {
+        if (!keyPreview || session?.swiped == true) return
+        for (p in pointers.values) {
+            if (p.slid || p.longFired || p.cancelled || !p.key.spec.isChar) continue
+            val k = p.key
+            val w = minOf(m.keyW * 1.15f, 72 * density)
+            val bottom = k.top + m.keyH * 0.35f
+            val top = bottom - m.keyH * 0.95f
+            val left = (k.cx - w / 2).coerceIn(0f, width - w)
+            bubble(canvas, left, top, left + w, bottom, theme.key)
+            val label = if (p.isLetter && upper) k.spec.label.uppercase() else k.spec.label
+            textPaint.color = theme.text
+            textPaint.textSize = m.keyH * 0.5f
+            textPaint.typeface = Typeface.DEFAULT
+            canvas.drawText(label, left + w / 2, (top + bottom) / 2 - (textPaint.descent() + textPaint.ascent()) / 2, textPaint)
+        }
+    }
+
+    private fun drawPopup(canvas: Canvas, pp: Popup, m: KeyboardModel) {
+        val top = pp.bottom - pp.rows * pp.cellH
+        bubble(canvas, pp.left, top, pp.left + pp.perRow * pp.cellW, pp.bottom, theme.key)
+        val pad = 3 * density
+        for ((i, item) in pp.items.withIndex()) {
+            val col = i % pp.perRow
+            val row = i / pp.perRow
+            val l = pp.left + col * pp.cellW
+            val b = pp.bottom - row * pp.cellH
+            if (i == pp.selected) {
+                keyPaint.color = theme.accent
+                rect.set(l + pad, b - pp.cellH + pad, l + pp.cellW - pad, b - pad)
+                canvas.drawRoundRect(rect, 8 * density, 8 * density, keyPaint)
+            }
+            textPaint.color = if (i == pp.selected) theme.onAccent else theme.text
+            textPaint.textSize = m.keyH * 0.38f
+            textPaint.typeface = Typeface.DEFAULT
+            val cy = b - pp.cellH / 2
+            canvas.drawText(item, l + pp.cellW / 2, cy - (textPaint.descent() + textPaint.ascent()) / 2, textPaint)
+        }
+    }
+
+    private fun bubble(canvas: Canvas, l: Float, t: Float, r: Float, b: Float, color: Int) {
+        bubblePaint.color = color
+        bubblePaint.setShadowLayer(6 * density, 0f, 2 * density, 0x55000000)
+        rect.set(l, t, r, b)
+        canvas.drawRoundRect(rect, 12 * density, 12 * density, bubblePaint)
     }
 
     private fun drawTrails(canvas: Canvas, m: KeyboardModel) {
