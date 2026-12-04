@@ -391,6 +391,12 @@ class SettingsActivity : ComponentActivity() {
                 haptics.keyDown()
             }
             Hint("Nothing? Check Settings › Sound & vibration › Vibration & haptics › Touch feedback.")
+            SwitchRow(
+                "Feel the swipe",
+                "Soft ticks as your thumb passes keys (quicker when you move faster), a firmer tick at corners and a click where you turn back.",
+                Prefs.SWIPE_FEEL,
+                prefs.swipeFeel,
+            )
             SwitchRow("Double tick after a swiped word", "A light confirmation that the word was read.", Prefs.WORD_TICK, prefs.wordTick)
             SwitchRow("Swipe trails", "Show the path each thumb draws.", Prefs.TRAILS, prefs.trails)
         }

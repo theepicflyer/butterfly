@@ -20,15 +20,10 @@ class CollectPhrasesTest {
     fun phrasesArePlainWords() {
         assertTrue(phrases.size >= 100)
         assertEquals(phrases.size, phrases.distinct().size)
+        // Lowercase words ("I" aside) and single spaces: each word is a swipe's label as it stands.
+        fun plain(w: String) = w.isNotEmpty() && w.all { it in 'a'..'z' || it == '\'' }
         for (p in phrases) {
-            // Writing the phrase exactly must count as done, so it can't hold anything normalize drops.
-            assertEquals(p, CollectActivity.normalize(p).replace(Regex("\\bi\\b"), "I").replace(Regex("\\bi'"), "I'"))
+            for (w in p.split(' ')) assertTrue(p, plain(w) || w == "I" || w.startsWith("I'") && plain(w.drop(1)))
         }
-    }
-
-    @Test
-    fun normalizeIgnoresCaseAndSpacing() {
-        assertEquals("i'm going to bed", CollectActivity.normalize("  I’m going  to bed "))
-        assertEquals(3, CollectActivity.typedWords("I'm going to "))
     }
 }

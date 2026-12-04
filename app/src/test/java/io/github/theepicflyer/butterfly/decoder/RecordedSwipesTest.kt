@@ -45,9 +45,11 @@ class RecordedSwipesTest {
 
     companion object {
         /**
-         * To be set just below the score of the first checked-in recording. A private recording of
-         * 186 folded two-thumb swipes, labeled by hand, scores 80.1%.
+         * Just below the combined score. `collected-2026-12-04.jsonl` (137 swipes, 80 folded and
+         * 57 split, mostly two thumbs) scores 76.6%. Its labels for "our flight leaves early in
+         * the morning" were moved one word on by hand: the screen then counted words in the field,
+         * and unfolding mid-phrase lost one. Labels now come from counting swipes.
          */
-        const val MIN_TOP1 = 0.79
+        const val MIN_TOP1 = 0.76
     }
 }

@@ -331,6 +331,7 @@ class EditingTest {
         val info = ime.info!!
         try {
             // Our own field, but no phrase on screen: nothing saved.
+            CollectLog.hide()
             info.packageName = ime.packageName
             ime.onStartInputView(info, false)
             swipe("hello")
@@ -339,34 +340,39 @@ class EditingTest {
             edit.setText("")
 
             // A phrase on screen, but another app's field: nothing saved.
-            CollectLog.phrase = "the kids are asleep"
+            CollectLog.show("the kids are asleep")
+            CollectLog.restart()
             info.packageName = "com.example.other"
             ime.onStartInputView(info, false)
             swipe("hello")
             waitForCollected()
             assertFalse(file.exists())
+            assertEquals(0, CollectLog.word)
             edit.setText("")
 
+            // Each swipe is the next word, whatever it was read as and whatever is in the field.
             info.packageName = ime.packageName
             ime.onStartInputView(info, false)
             swipe("the")
             swipe("kids")
-            ime.onKey(Codes.DELETE) // deleted and swiped again: the same word
+            ime.onKey(Codes.DELETE) // deleted: that word again
             swipe("kids")
+            assertEquals(2, CollectLog.word)
+            edit.setText("") // the field can lose its text (the screen is recreated when unfolding)
+            ime.onStartInputView(info, true)
             swipe("are")
-            swipe("asleep")
-            swipe("now") // past the end of the phrase
+            swipe("kitchen") // a wrong word still counts as "asleep"
+            assertEquals(4, CollectLog.word)
+            swipe("now") // past the end of the phrase: not saved
             waitForCollected()
             val recs = file.readLines().map { JSONObject(it) }
-            assertEquals(
-                listOf("the", "kids", "kids", "are", "asleep", null),
-                recs.map { if (it.isNull("label")) null else it.getString("label") },
-            )
+            assertEquals(listOf("the", "kids", "kids", "are", "asleep"), recs.map { it.getString("label") })
             assertTrue(recs.all { it.getString("phrase") == "the kids are asleep" })
             assertEquals(26, recs[0].getJSONArray("keys").length())
             assertTrue(recs[0].getJSONArray("cand").length() >= 1)
+            assertEquals("kitchen", recs[4].getJSONArray("cand").getString(0))
         } finally {
-            CollectLog.phrase = null
+            CollectLog.hide()
             CollectLog.delete(ime)
             waitForCollected()
         }
@@ -398,6 +404,57 @@ class EditingTest {
         assertEquals("Helko", text)
         ime.onKey(Codes.SPACE)
         assertEquals("Helko ", text)
+    }
+
+    /** Puts [s] in the field with the cursor at the end, as if the user had tapped there. */
+    private fun setField(s: String) {
+        edit.setText(s)
+        edit.setSelection(s.length)
+        ime.onStartInputView(ime.info!!, true)
+    }
+
+    private val composingText: String
+        get() {
+            val e = edit.text
+            val a = android.view.inputmethod.BaseInputConnection.getComposingSpanStart(e)
+            val b = android.view.inputmethod.BaseInputConnection.getComposingSpanEnd(e)
+            return if (a < 0 || b < 0) "" else e.substring(a, b)
+        }
+
+    @Test
+    fun fixingTheEndOfAWordCorrectsTheWholeWord() {
+        setField("what a beautifyl")
+        ime.onKey(Codes.DELETE)
+        // Backspacing into the word picks it up again, with suggestions for it.
+        assertEquals("beautify", composingText)
+        assertTrue(child<SuggestionStrip>().shownSlots().isNotEmpty())
+        ime.onKey(Codes.DELETE)
+        assertEquals("what a beautif", text)
+        tap("uk") // 'k' for 'l'
+        assertEquals("beautifuk", composingText)
+        ime.onKey(Codes.SPACE)
+        assertEquals("what a beautiful ", text)
+    }
+
+    @Test
+    fun typingRightAfterAWordCarriesItOn() {
+        setField("see you tomor")
+        tap("row")
+        assertEquals("tomorrow", composingText)
+        ime.onKey(Codes.SPACE)
+        assertEquals("see you tomorrow ", text)
+    }
+
+    @Test
+    fun backspaceOntoAWordShowsItsSuggestionsButLeavesItAlone() {
+        setField("we use Kubernetez ")
+        ime.onKey(Codes.DELETE)
+        assertEquals("we use Kubernetez", text)
+        assertEquals("Kubernetez", composingText)
+        assertTrue(child<SuggestionStrip>().shownSlots().isNotEmpty())
+        // Nothing was added to it, so a space doesn't autocorrect it.
+        ime.onKey(Codes.SPACE)
+        assertEquals("we use Kubernetez ", text)
     }
 
     @Test

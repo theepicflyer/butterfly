@@ -67,6 +67,13 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     var halfFraction = 0.34f
     var keyHeightDp = 54f
     val haptics = Haptics(context)
+
+    /** Where a moving swipe's feel goes ([SwipeFeel]); the motor, unless a test listens. */
+    var feelOut: SwipeFeel.Out = object : SwipeFeel.Out {
+        override fun key(speed: Float, t: Long) = haptics.swipeKey(speed, t)
+        override fun corner(degrees: Float, t: Long) = haptics.swipeCorner(degrees, t)
+        override fun turn(t: Long) = haptics.swipeTurn(t)
+    }
     var trails = true
     var graceMs = 90L
 
@@ -180,6 +187,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         val ys = ArrayList<Float>()
         val ts = ArrayList<Long>()
         val isLetter = key.spec.isLetter
+        val feel = if (isLetter) SwipeFeel(feelOut) else null
         var slid = false
         var done = false
         var cancelled = false
@@ -268,7 +276,8 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         val p = Ptr(id, key, t, x, y)
         p.add(x, y, t)
         pointers[id] = p
-        haptics.keyDown()
+        haptics.keyDown(t)
+        p.feel?.move(x, y, t, m, live = false)
         if (p.isLetter) {
             handler.removeCallbacks(finalizeRunnable)
             val s = session ?: Session().also { session = it }
@@ -300,6 +309,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                 p.slid = true
                 session?.swiped = true
             }
+            p.feel?.move(x, y, t, m, live = p.slid)
         } else if (p.key.code == Codes.SPACE) {
             if (!p.cursorMode && abs(x - p.x0) > SLIDE_START_DP * density) {
                 p.cursorMode = true

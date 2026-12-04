@@ -66,6 +66,15 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
     private var userCapitalized = false
     private var suppressAutocorrect = false
 
+    /**
+     * The word as it stood when it was picked back up from the text ([resumeWord]), or null.
+     * Until letters are added to it, it isn't autocorrected or learned again.
+     */
+    private var resumed: String? = null
+
+    /** The current swiped word was saved on the collection screen. */
+    private var collected = false
+
     /** A space is owed before the next word (after picking a suggestion). */
     private var phantomSpace = false
 
@@ -191,6 +200,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         kv.halfFraction = prefs.splitWidth / 100f
         kv.keyHeightDp = prefs.keyHeight.toFloat()
         kv.haptics.strength = prefs.vibration
+        kv.haptics.swipeFeel = prefs.swipeFeel
         kv.trails = prefs.trails
         kv.graceMs = prefs.graceMs.toLong()
         kv.longPressMs = prefs.longPressMs.toLong()
@@ -394,8 +404,59 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         } else if (composing.isEmpty() && phantomSpace) {
             ic.commitText(" ", 1)
             updateAutoCaps()
+        } else if (composing.isEmpty()) {
+            // Typing right after a word carries on that word, so suggestions and autocorrect
+            // see all of it, not just the new letters.
+            val word = wordBeforeCursor(ic)
+            if (word != null) {
+                resumeWord(ic, word, word.length)
+            } else if (ic.getTextAfterCursor(1, 0)?.firstOrNull()?.let(::isWordChar) == true) {
+                // Inside or at the start of a word, the composing text would be only a piece
+                // of it: leave those letters as typed.
+                suppressAutocorrect = true
+            }
         }
         phantomSpace = false
+    }
+
+    private fun isWordChar(c: Char) = c.isLetter() || c == '\'' || c == '’'
+
+    /**
+     * The word that ends at the cursor, when the cursor is at its end (no letter follows) and
+     * it can be picked back up as the word being typed; else null.
+     */
+    private fun wordBeforeCursor(ic: InputConnection): String? {
+        if (!suggestionsAllowed || !ic.getSelectedText(0).isNullOrEmpty()) return null
+        if (ic.getTextAfterCursor(1, 0)?.firstOrNull()?.let(::isWordChar) == true) return null
+        val before = ic.getTextBeforeCursor(RESUME_MAX, 0) ?: return null
+        var start = before.length
+        while (start > 0 && isWordChar(before[start - 1])) start--
+        if (start == 0 && before.length == RESUME_MAX) return null
+        while (start < before.length && !before[start].isLetter()) start++ // an opening quote
+        val word = before.substring(start)
+        return word.takeIf { it.isNotEmpty() && Lexicon.lettersOf(it) != null }
+    }
+
+    /**
+     * Makes [word], which ends at the cursor, the word being typed again, keeping its first
+     * [keep] characters. Its letters count as taps on the key centers.
+     */
+    private fun resumeWord(ic: InputConnection, word: String, keep: Int) {
+        val text = word.substring(0, keep)
+        ic.deleteSurroundingText(word.length, 0)
+        resetWord()
+        if (text.isEmpty()) return
+        composing.append(text)
+        val geo = keyboard?.geometry
+        if (geo != null) {
+            for (c in Lexicon.lettersOf(text) ?: "") {
+                tapX.add(geo.cx[c - 'a'])
+                tapY.add(geo.cy[c - 'a'])
+            }
+            tapGeometry = geo
+        }
+        resumed = word
+        ic.setComposingText(composing, 1)
     }
 
     override fun onGesture(strokes: List<Stroke>, geometry: KeyGeometry) {
@@ -417,7 +478,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         }
         if (!Core.ready || !gesturesAllowed) return
         val collectPhrase = if (collecting) CollectLog.phrase else null
-        val label = collectPhrase?.let { CollectLog.expectedWord(it, ic.getTextBeforeCursor(2000, 0)) }
+        val label = if (collectPhrase != null) CollectLog.label else null
         val results = Core.decoder.decode(strokes, geometry, 8)
         if (results.isEmpty()) {
             updateSuggestions()
@@ -437,7 +498,12 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         }
         candidates = results.map { applyCase(it.entry.display, caseMode) }.distinct()
         if (recording) SwipeLog.gesture(strokes, geometry, keyboard?.isSplit == true, candidates)
-        if (collectPhrase != null) CollectLog.gesture(strokes, geometry, keyboard?.isSplit == true, candidates, collectPhrase, label)
+        // Every swipe on the collection screen is the next word of its phrase, right or wrong.
+        collected = collectPhrase != null && label != null
+        if (collectPhrase != null && label != null) {
+            CollectLog.gesture(strokes, geometry, keyboard?.isSplit == true, candidates, collectPhrase, label)
+            CollectLog.advance()
+        }
         if (prefs.wordTick) keyboard?.haptics?.wordDone()
         composing.setLength(0)
         composing.append(candidates[0])
@@ -526,6 +592,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         if (composing.isNotEmpty()) {
             if (fromGesture) {
                 if (recording) SwipeLog.deleted()
+                if (collected) CollectLog.back() // to be swiped again
                 ic.beginBatchEdit()
                 ic.setComposingText("", 1)
                 ic.finishComposingText()
@@ -550,7 +617,27 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
                 }
             }
         } else {
-            sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+            // Backspacing into a word, or onto its end, picks it back up as the word being
+            // typed, so its suggestions show.
+            val word = wordBeforeCursor(ic)
+            if (word != null) {
+                ic.beginBatchEdit()
+                resumeWord(ic, word, word.length - 1)
+                ic.endBatchEdit()
+            } else {
+                // A space or other simple character is deleted here, so the word before it can
+                // be read straight away (a key event is handled later). Emoji, combining marks
+                // and selections go by key event, which deletes whole characters.
+                val before = if (suggestionsAllowed) ic.getTextBeforeCursor(1, 0) else null
+                if (before?.length == 1 && before[0].code < 0x300 && ic.getSelectedText(0).isNullOrEmpty()) {
+                    ic.beginBatchEdit()
+                    ic.deleteSurroundingText(1, 0)
+                    wordBeforeCursor(ic)?.let { w -> resumeWord(ic, w, w.length) }
+                    ic.endBatchEdit()
+                } else {
+                    sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+                }
+            }
         }
         updateSuggestions()
         if (composing.isEmpty()) updateAutoCaps()
@@ -805,6 +892,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
     /** A better word for what was tapped, or null to keep it as typed. */
     private fun autocorrection(typed: String): String? {
         if (!autocorrectAllowed || !prefs.autocorrect || suppressAutocorrect || !Core.ready) return null
+        if (resumed?.startsWith(typed) == true) return null // picked back up, nothing added
         if (prefs.autoCaps && typed == typed.lowercase()) Core.capitalizedForm(typed)?.let { return it }
         val letters = Lexicon.lettersOf(typed) ?: return null
         if (letters.length < 2 || tapX.size != letters.length) return null
@@ -836,7 +924,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         val word = (if (autocorrect && !fromGesture) autocorrection(typed) else null) ?: typed
         ic.commitText(word, 1)
         if (recording && !fromGesture) SwipeLog.typed(word)
-        if (learnAllowed && prefs.learn) {
+        if (learnAllowed && prefs.learn && resumed?.startsWith(word) != true) {
             Core.learn(word, typed = !fromGesture && word == typed, userCapitalized = userCapitalized && word == typed)
         }
         resetWord()
@@ -856,6 +944,8 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         candidates = emptyList()
         userCapitalized = false
         suppressAutocorrect = false
+        resumed = null
+        collected = false
         snapshot = null
     }
 
@@ -898,5 +988,8 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         private const val CASE_NONE = 0
         private const val CASE_FIRST = 1
         private const val CASE_ALL = 2
+
+        /** Longest word picked back up from the text. */
+        private const val RESUME_MAX = 48
     }
 }

@@ -11,15 +11,18 @@ Plain Android Views (no Compose here). Built in `ButterflyIME.onCreateInputView`
 - `KeyboardTheme.kt`: Material You colors for light/dark, a fixed palette for private fields, `Privacy` and `PrivacyIcon`.
 - `Core.kt`: `Prefs` (SharedPreferences keys) and `Core` (dictionary, decoders, learned words; shared with the settings screen).
 - `SwipeLog.kt`: opt-in swipe recording (JSON lines, no-backup storage).
-- `CollectLog.kt`: swipes made on the collection screen (`CollectActivity`), each with its intended word. The activity and the IME share a process, so `CollectLog.phrase` is plain in-process state; the IME only uses it when `EditorInfo.packageName` is our own package. The label is the phrase word at index "words before the cursor", so it relies on the previous swiped word (still composing) counting as written.
+- `CollectLog.kt`: swipes made on the collection screen (`CollectActivity`), each with its intended word. The activity and the IME share a process, so the phrase and word index are plain in-process state; the IME only uses them when `EditorInfo.packageName` is our own package. Every swipe is the next word (`CollectLog.word`, advanced by the IME), right or wrong; deleting the swiped word steps back. The label used to be "words before the cursor", which slipped by one when unfolding mid-phrase lost a word from the field, so don't go back to reading the field.
 - `KeyStyle.kt`: `KeyFont` (the bundled rounded Google Sans Flex, cached per weight and optical size) and `KeyIcon` (a tinted `res/drawable/key_*.xml`). All three views draw text with `KeyFont`.
-- `EmojiPanel.kt`, `Haptics.kt`.
+- `Haptics.kt`: one motor, and a new vibration cuts off the playing one. Every effect holds the motor briefly with a rank (swipe key tick < corner < turn < key press); a weaker swipe effect arriving meanwhile is dropped. Swipe effects use event times, so tests can drive them.
+- `SwipeFeel.kt`: turns a moving letter touch into swipe haptics: a soft `LOW_TICK` per key entered (hysteresis: off the old key by 0.15 key widths), a `TICK` at a bend of 40°+, a `CLICK` at 130°+. Bends are measured on the path smoothed (12 ms) and resampled every 0.1 key widths, 0.3 key widths each side, at the sharpest point. Nothing until the touch has slid past `TAP_SLOP`. On the first collected recording a word gets about 4.5 key ticks, 0.5 corners and 0.4 turns; ticks are 25 ms apart at the 10th percentile, 59 ms at the median. Only with haptic primitives (Pixels have them); the predefined effects are too coarse for a texture. The strengths are first guesses, untested on the phone.
+- `EmojiPanel.kt`.
 
 ## Behaviors to keep
 
 - Holding comma opens emoji unless `Prefs.emojiKey` is on (then it opens settings and the letters page has an emoji key).
 - Private fields (`Privacy`: password variations, or `IME_FLAG_NO_PERSONALIZED_LEARNING`): no learning, no swipe recording, no emoji recents, private theme, icon in the strip, label on the space bar.
 - While swipe recording is on (and the field isn't private) the strip shows a red dot. It is not tappable (the reserved space is too narrow for a good target).
+- Typing a letter right after a word (cursor at its end, no letter after it) or backspacing into or onto a word makes that word the composing text again (`resumeWord`; its letters count as taps on key centers), so suggestions and autocorrect cover the whole word. A resumed word isn't autocorrected or learned again unless letters were added. Letters typed inside a word stay a separate piece and are never autocorrected. Backspace deletes a simple character before the cursor with `deleteSurroundingText` so the word before it can be read at once; a key event would be handled later. Emoji, combining marks and selections still go by `KEYCODE_DEL`.
 - After a swipe the strip shows only the alternatives, none bold; the swiped word is already in the text (as in Gboard). Picking one swaps it in and the swiped word joins the alternatives. Tapped words still show the typed word and its correction, with the one space would keep in bold.
 
 ## Look

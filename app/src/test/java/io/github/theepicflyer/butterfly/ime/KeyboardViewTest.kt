@@ -4,6 +4,10 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Looper
+import android.os.VibrationEffect.Composition.PRIMITIVE_CLICK
+import android.os.VibrationEffect.Composition.PRIMITIVE_LOW_TICK
+import android.os.VibrationEffect.Composition.PRIMITIVE_TICK
+import android.os.VibratorManager
 import android.view.MotionEvent
 import android.view.View
 import android.widget.LinearLayout
@@ -19,6 +23,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowVibrator
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
@@ -346,6 +351,66 @@ class KeyboardViewTest {
         assertEquals(listOf(Codes.DELETE), rec.keys) // the press itself deletes one character
         assertEquals(listOf(1, 2), rec.deleteSelects)
         assertEquals(1, rec.deleteEnds)
+    }
+
+    @Test
+    fun swipesCanBeFeltButTapsCannot() {
+        val kv = keyboard(1080, Recorder())
+        val felt = ArrayList<String>()
+        kv.feelOut = object : SwipeFeel.Out {
+            override fun key(speed: Float, t: Long) { felt.add("key") }
+            override fun corner(degrees: Float, t: Long) { felt.add("corner") }
+            override fun turn(t: Long) { felt.add("turn") }
+        }
+        val touch = Touch(kv)
+        val (qx, qy) = kv.center('q')
+        val (tx, ty) = kv.center('t')
+        touch.press(0, qx, qy, 1000)
+        touch.release(0, 1060)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
+        assertTrue(felt.isEmpty())
+        // Q to T and back: the keys on the way, and one turn.
+        touch.press(0, qx, qy, 2000)
+        touch.slide(0, tx, ty, 2000, 2400)
+        touch.slide(0, qx, qy, 2400, 2800)
+        touch.release(0, 2800)
+        assertEquals(1, felt.count { it == "turn" })
+        assertEquals(8, felt.count { it == "key" })
+    }
+
+    @Test
+    fun swipeFeelReachesTheMotor() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val shadow = shadowOf(ctx.getSystemService(VibratorManager::class.java).defaultVibrator)
+        shadow.setSupportedPrimitives(listOf(PRIMITIVE_CLICK, PRIMITIVE_TICK, PRIMITIVE_LOW_TICK))
+        val h = Haptics(ctx)
+        // Robolectric keeps only the last vibration: start afresh before each call.
+        fun played(block: () -> Unit): List<Pair<Int, Float>> {
+            ShadowVibrator.reset()
+            block()
+            return shadow.primitiveSegmentsInPrimitiveEffects!!.map { it.id to it.scale }
+        }
+        assertEquals(PRIMITIVE_CLICK, played { h.keyDown(1000) }.single().first)
+        // Nothing cuts off the key press...
+        assertTrue(played { h.swipeKey(5f, 1010) }.isEmpty())
+        // ...then a soft tick per key, well below a key press, and no faster than the motor can play them.
+        val tick = played { h.swipeKey(5f, 1040) }.single()
+        assertEquals(PRIMITIVE_LOW_TICK, tick.first)
+        assertTrue(tick.second < 0.3f)
+        assertTrue(played { h.swipeKey(5f, 1050) }.isEmpty())
+        // A faster finger ticks a little harder.
+        assertTrue(played { h.swipeKey(15f, 1100) }.single().second > tick.second)
+        // A corner may cut off a key tick, and a turn a corner, but not the other way round.
+        assertEquals(PRIMITIVE_TICK, played { h.swipeCorner(80f, 1105) }.single().first)
+        assertTrue(played { h.swipeKey(5f, 1110) }.isEmpty())
+        assertEquals(PRIMITIVE_CLICK, played { h.swipeTurn(1115) }.single().first)
+        assertTrue(played { h.swipeCorner(80f, 1120) }.isEmpty())
+        // Off with the setting, or with vibration off.
+        h.swipeFeel = false
+        assertTrue(played { h.swipeKey(5f, 2000) }.isEmpty())
+        h.swipeFeel = true
+        h.strength = 0
+        assertTrue(played { h.swipeKey(5f, 3000) }.isEmpty())
     }
 
     @Test
