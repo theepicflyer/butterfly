@@ -623,11 +623,19 @@ class SettingsActivity : ComponentActivity() {
             if (summary != null) {
                 Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            // Saved as it moves, so the keyboard (open over "Try it") changes live.
+            var saved by remember { mutableIntStateOf(initial) }
             Slider(
                 value = value,
-                onValueChange = { value = it },
+                onValueChange = {
+                    value = it
+                    val s = snapped()
+                    if (s != saved) {
+                        saved = s
+                        prefs.sp.edit().putInt(key, s).apply()
+                    }
+                },
                 valueRange = range.first.toFloat()..range.last.toFloat(),
-                onValueChangeFinished = { prefs.sp.edit().putInt(key, snapped()).apply() },
             )
         }
     }

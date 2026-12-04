@@ -59,7 +59,7 @@ object Layouts {
     /** The one-row letter row is this many times as tall as a regular row, by default ([Prefs.oneRowHeight]). */
     const val ONE_ROW_HEIGHT = 1.65f
 
-    /** Extra space at the screen edges on the one-row letters page, in dp, on top of the usual. */
+    /** Extra space at the screen edges on the split one-row letters page, in dp, on top of the usual. */
     const val ONE_ROW_EDGE_DP = 10f
 
     /** The row a letter has on the full layout: 0 for q-p, 1 for a-l, 2 for z-m. */
@@ -91,6 +91,7 @@ object Layouts {
      * Keys for [page]. With [numberRow], the letters page gets a row of digits on top. With
      * [emojiKey], the letters page has an emoji key; without it, holding comma opens emoji. With
      * [stagger], split letter rows step half a key per row; without it they line up. With
+     * [apostrophe], the split letters page has an apostrophe key after L. With
      * [compact], the letters page is one row of letters above the bottom row ([buildCompact]);
      * other pages are unchanged.
      * Hints and long-press characters are filled in from [LETTER_HINTS], [ACCENTS] and [ALTERNATES].
@@ -102,11 +103,12 @@ object Layouts {
         emojiKey: Boolean = false,
         stagger: Boolean = true,
         compact: Boolean = false,
+        apostrophe: Boolean = false,
     ): List<KeySpec> {
         val oneRow = compact && page == Page.LETTERS
         val keys = when {
             oneRow -> buildCompact(split, emojiKey)
-            split -> buildSplit(page, numberRow, emojiKey, stagger)
+            split -> buildSplit(page, numberRow, emojiKey, stagger, apostrophe)
             else -> buildFull(page, numberRow, emojiKey)
         }
         val digitsOnTop = numberRow && page == Page.LETTERS
@@ -175,9 +177,9 @@ object Layouts {
         return out
     }
 
-    private fun buildSplit(page: Page, numberRow: Boolean, emojiKey: Boolean, stagger: Boolean): List<KeySpec> {
+    private fun buildSplit(page: Page, numberRow: Boolean, emojiKey: Boolean, stagger: Boolean, apostrophe: Boolean): List<KeySpec> {
         val step = if (stagger) 0.5f else 0f
-        // The second rows (A, H) and the right third row (B) start this far in.
+        // The second rows (A, H) start this far in.
         val inset = if (stagger) 0.75f else 0f
         val out = ArrayList<KeySpec>()
         val top = if (numberRow && page == Page.LETTERS) 1 else 0
@@ -199,10 +201,12 @@ object Layouts {
                     if (emojiKey) key("emoji", Codes.EMOJI).key("space", Codes.SPACE, BOTTOM_SPACE - 1f) else key("space", Codes.SPACE, BOTTOM_SPACE)
                 },
                 r(0).chars("y u i o p"),
-                // Right: H as far in as A, and B under H (N under J, M under K) as on a normal
-                // keyboard; delete takes what is left.
-                r(1).skip(inset).chars("h j k l"),
-                r(2).skip(inset).chars("b n m").key("del", Codes.DELETE, SPLIT_UNITS - inset - 3f),
+                // Right: H as far in as A. Staggered, delete is as wide as shift and B N M sit
+                // next to it; lined up, B is under Y and delete is 2 wide.
+                // With the apostrophe key, H steps in only half a key and the apostrophe is as
+                // wide as what is left after L (half a key; a whole one when not staggered).
+                if (apostrophe) r(1).skip(step).chars("h j k l").key("'", w = SPLIT_UNITS - 4f - step) else r(1).skip(inset).chars("h j k l"),
+                r(2).skip(step).chars("b n m").key("del", Codes.DELETE, 2f - step),
                 rightBottom(r(3)),
             )
             Page.SYMBOLS -> listOf(
@@ -426,10 +430,11 @@ class KeyboardModel(
             emojiKey: Boolean = false,
             stagger: Boolean = true,
             compact: Boolean = false,
+            apostrophe: Boolean = false,
             oneRowHeight: Float = Layouts.ONE_ROW_HEIGHT,
             oneRowEdge: Float = 0f,
         ): KeyboardModel {
-            val specs = Layouts.build(page, split, numberRow, emojiKey, stagger, compact)
+            val specs = Layouts.build(page, split, numberRow, emojiKey, stagger, compact, apostrophe)
             // Every page is as tall as the letters page, except on the one-row layout: there the
             // symbol pages keep their usual size (one-row symbols would be too small to hit).
             val rowsHigh =

@@ -1,5 +1,6 @@
 package io.github.theepicflyer.butterfly.ime
 
+import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -10,6 +11,8 @@ import android.os.VibrationEffect.Composition.PRIMITIVE_TICK
 import android.os.VibratorManager
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import androidx.test.core.app.ApplicationProvider
 import io.github.theepicflyer.butterfly.R
@@ -21,8 +24,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowChoreographer
 import org.robolectric.shadows.ShadowVibrator
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -335,14 +340,41 @@ class KeyboardViewTest {
             assertEquals(inset, (left('h') - left('y')) / m.keyW, 1e-3f)
             // A 1.5-wide shift when staggered.
             assertEquals(if (stagger) 1.5f else 1f, (left('z') - left('q')) / m.keyW, 1e-3f)
-            // B under H, M under K, as on a normal keyboard.
-            assertEquals(left('h'), left('b'), 1e-3f)
-            assertEquals(left('k'), left('m'), 1e-3f)
+            // Staggered, delete is as wide as shift, with B N M next to it; lined up, B is under Y.
+            fun w(code: Int) = m.keys.single { it.code == code }.let { (it.right - it.left) / m.keyW }
+            if (stagger) assertEquals(w(Codes.SHIFT), w(Codes.DELETE), 1e-3f)
+            assertEquals(left('m') + m.keyW, m.keys.single { it.code == Codes.DELETE }.left, 1e-3f)
+            assertEquals(if (stagger) 0.5f else 0f, (left('b') - left('y')) / m.keyW, 1e-3f)
             assertTrue(m.keys.none { it.code == '\''.code })
             // ?123 as wide as enter, both spaces the same width.
             fun width(code: Int) = m.keys.filter { it.code == code }.map { (it.right - it.left) / m.keyW }
             assertEquals(width(Codes.ENTER).single(), width(Codes.SYMBOLS).single(), 1e-3f)
             for (w in width(Codes.SPACE)) assertEquals(2.5f, w, 1e-3f)
+        }
+    }
+
+    @Test
+    fun apostropheKeyAfterL() {
+        for (stagger in listOf(true, false)) {
+            val m = KeyboardModel.place(Page.LETTERS, true, 2076f, 140f, 0.34f, 8f, 0f, 0f, stagger = stagger, apostrophe = true)
+            fun key(c: Char) = m.keys.single { it.code == c.code }
+            val apo = key('\'')
+            assertEquals(key('l').right, apo.left, 1e-3f)
+            assertEquals(key('p').right, apo.right, 1e-3f) // ends with the row above
+            assertEquals(if (stagger) 0.5f else 1f, (apo.right - apo.left) / m.keyW, 1e-3f)
+            assertEquals(if (stagger) 0.5f else 0f, (key('h').left - key('y').left) / m.keyW, 1e-3f)
+            assertEquals("\"", apo.spec.hint)
+        }
+        // Not on the full layout.
+        val full = KeyboardModel.place(Page.LETTERS, false, 1080f, 140f, 0.34f, 8f, 0f, 0f, apostrophe = true)
+        assertTrue(full.keys.none { it.code == '\''.code })
+        val kv = keyboard(2076, Recorder())
+        kv.apostropheKey = true
+        kv.remeasure(2076)
+        val bmp = Bitmap.createBitmap(2076, kv.measuredHeight, Bitmap.Config.ARGB_8888)
+        kv.draw(Canvas(bmp))
+        File(File("build/screenshots").apply { mkdirs() }, "keyboard-unfolded-apostrophe.png").outputStream().use {
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, it)
         }
     }
 
@@ -445,8 +477,8 @@ class KeyboardViewTest {
                 assertTrue("key $code", kv.keyFor(code) != null)
             }
             assertTrue(kv.measuredHeight < tall * 0.75f)
-            // A little further from the screen edges than the other layouts.
-            val edge = (if (width == 2076) 20f else 3f) + Layouts.ONE_ROW_EDGE_DP
+            // Split, a little further from the screen edges than the other layouts.
+            val edge = if (width == 2076) 20f + Layouts.ONE_ROW_EDGE_DP else 3f
             assertEquals(edge * kv.resources.displayMetrics.density, kv.keyFor('q'.code)!!.left, 0.5f)
             assertEquals(tall, kv.fullHeight(width)) // for the emoji panel
             assertTrue(kv.geometry!!.rowY != null)
@@ -605,6 +637,91 @@ class KeyboardViewTest {
             File(out, "keyboard-$name-onerow-tap.png").outputStream().use { bmp2.compress(Bitmap.CompressFormat.PNG, 100, it) }
             touch.release(0, 2050)
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
+        }
+    }
+
+    /** Strip and keyboard in an activity's window, so the keyboard animates as it does on screen. */
+    private fun shown(widthPx: Int): Pair<LinearLayout, KeyboardView> {
+        ShadowChoreographer.setPaused(false)
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val strip = SuggestionStrip(activity, object : SuggestionStrip.Listener {
+            override fun onSuggestionPicked(word: String) {}
+            override fun onSuggestionLongPress(word: String) {}
+            override fun onOpenSettings() {}
+        })
+        val kv = KeyboardView(activity, Recorder())
+        val root = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            addView(strip)
+            addView(kv)
+        }
+        activity.setContentView(FrameLayout(activity).apply {
+            addView(root, FrameLayout.LayoutParams(widthPx, ViewGroup.LayoutParams.WRAP_CONTENT))
+        })
+        shadowOf(Looper.getMainLooper()).idle()
+        // Animation frames only as the clock moves on, so a test can stop halfway.
+        ShadowChoreographer.setPaused(true)
+        ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
+        return root to kv
+    }
+
+    /** Runs animation frames for [ms]. */
+    private fun frames(ms: Long) {
+        repeat((ms / 16).toInt()) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16)) }
+    }
+
+    @Test
+    fun switchingToOneRowAnimates() {
+        val (_, kv) = shown(2076)
+        val tall = kv.measuredHeight
+        val short = keyboard(2076, Recorder()).apply { compact = true; remeasure(2076) }.measuredHeight
+        kv.compact = true
+        kv.remeasure(2076)
+        assertEquals(tall, kv.measuredHeight) // starts where it was
+        frames(KeyboardView.MORPH_MS / 3)
+        kv.remeasure(2076)
+        assertTrue("${kv.measuredHeight}", kv.measuredHeight in (short + 1) until tall)
+        // Touches are ignored while the keys move.
+        assertEquals(null, kv.keyFor('q'.code)?.let { q -> Touch(kv).press(0, q.cx, q.cy, 1000); null })
+        frames(KeyboardView.MORPH_MS + 50)
+        kv.remeasure(2076)
+        assertEquals(short, kv.measuredHeight)
+        assertTrue(kv.isOneRow)
+        // And back.
+        kv.compact = false
+        frames(KeyboardView.MORPH_MS + 50)
+        kv.remeasure(2076)
+        assertEquals(tall, kv.measuredHeight)
+    }
+
+    /** Frames of the switch to one row and back, for a look at the animation. */
+    @Test
+    fun oneRowSwitchFrames() {
+        for ((name, width) in listOf("unfolded" to 2076, "folded" to 1080)) {
+            val out = File("build/screenshots/morph-$name").apply { deleteRecursively(); mkdirs() }
+            val (root, kv) = shown(width)
+            val tall = root.measuredHeight
+            var frame = 0
+            fun snap() {
+                root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
+                root.layout(0, 0, width, root.measuredHeight)
+                // Bottom-aligned in a canvas of the tall height, as on screen.
+                val bmp = Bitmap.createBitmap(width, tall, Bitmap.Config.ARGB_8888)
+                val c = Canvas(bmp)
+                c.drawColor(0xFFFFFFFF.toInt())
+                c.translate(0f, (tall - root.measuredHeight).toFloat())
+                root.draw(c)
+                File(out, "%03d.png".format(frame++)).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
+            for (compact in listOf(true, false)) {
+                kv.compact = compact
+                repeat((KeyboardView.MORPH_MS / 16).toInt() + 3) {
+                    snap()
+                    frames(16)
+                }
+                snap()
+            }
         }
     }
 

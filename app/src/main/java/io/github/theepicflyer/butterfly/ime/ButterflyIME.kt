@@ -213,6 +213,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         kv.numberRow = prefs.numberRow
         kv.emojiKey = prefs.emojiKey
         kv.stagger = prefs.splitStagger
+        kv.apostropheKey = prefs.apostropheKey
         kv.compact = prefs.oneRow
         kv.oneRowHeight = prefs.oneRowHeight / 100f
         kv.rebuild()

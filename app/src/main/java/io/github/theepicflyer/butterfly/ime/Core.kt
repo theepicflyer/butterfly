@@ -40,6 +40,8 @@ class Prefs(context: Context) {
     /** Split letter rows step half a key per row, like a regular keyboard. */
     val splitStagger: Boolean get() = sp.getBoolean(SPLIT_STAGGER, true)
     val longPressMs: Int get() = sp.getInt(LONG_PRESS_MS, 350)
+    /** An apostrophe key after L on the split layout. */
+    val apostropheKey: Boolean get() = sp.getBoolean(APOSTROPHE_KEY, false)
     /** A dedicated emoji key. Off: hold comma for emoji. */
     val emojiKey: Boolean get() = sp.getBoolean(EMOJI_KEY, false)
     /** Letters in one row; switched on the fly from the suggestion bar. */
@@ -70,6 +72,7 @@ class Prefs(context: Context) {
         const val NUMBER_ROW = "number_row"
         const val SPLIT_STAGGER = "split_stagger"
         const val LONG_PRESS_MS = "long_press_ms"
+        const val APOSTROPHE_KEY = "apostrophe_key"
         const val EMOJI_KEY = "emoji_key"
         const val ONE_ROW = "one_row"
         const val ONE_ROW_HEIGHT = "one_row_height" // percent of a regular row
