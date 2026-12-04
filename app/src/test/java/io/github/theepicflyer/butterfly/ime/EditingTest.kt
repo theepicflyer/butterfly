@@ -182,8 +182,25 @@ class EditingTest {
         val shown = strip.shownSlots()
         assertEquals(4, shown.size)
         for ((_, from, to) in shown) assertTrue(to <= gap.first || from >= gap.second)
-        // The current word sits right next to the gap on the left.
-        assertEquals("Hello", shown.single { it.third == gap.first }.first)
+        // The best alternative sits right next to the gap on the left.
+        assertEquals(1, shown.count { it.third == gap.first })
+    }
+
+    @Test
+    fun barShowsOnlyAlternativesToTheSwipedWord() {
+        val strip = child<SuggestionStrip>()
+        swipe("hello")
+        assertEquals("Hello", text)
+        val alternatives = strip.shownSlots().map { it.first }
+        assertTrue(alternatives.isNotEmpty())
+        assertFalse("Hello" in alternatives)
+        // Picking one swaps it in, and the swiped word becomes an alternative.
+        val other = alternatives.first()
+        ime.onSuggestionPicked(other)
+        assertEquals(other, text)
+        val after = strip.shownSlots().map { it.first }
+        assertTrue("Hello" in after)
+        assertFalse(other in after)
     }
 
     @Test

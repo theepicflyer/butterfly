@@ -27,7 +27,7 @@ A release is published automatically when a change that bumps `versionName` in `
 - A thumb can rest on a key while the other works, which also types a repeated letter ("people": the left thumb holds E).
 - Taps still work for typing letter by letter, with autocorrect. Backspace right after an autocorrection undoes it.
 - Backspace right after a swipe deletes the whole word.
-- Tap a suggestion to swap the word. Long-press a suggestion to stop it from appearing. When split, suggestions sit above the two halves, not over the middle where thumbs can't reach.
+- After a swipe, the suggestion bar shows the other likely words (not the one already typed); tap one to swap it in. Long-press a suggestion to stop it from appearing. When split, suggestions sit above the two halves, not over the middle where thumbs can't reach.
 - Hold a key for the symbol in its corner (digits on the top row, `@#$_&-+()` and `*"':;!?` below) and accented letters; slide to pick. Hold period for more punctuation, and symbol keys for their variants (½, €, ±, «…).
 - Slide left from backspace to select whole words; lift to delete them.
 - Hold comma for emoji (recently used first). Turn on "Emoji key" in settings for a dedicated emoji key instead; holding comma then opens settings.

@@ -768,9 +768,9 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
             return
         }
         if (fromGesture) {
-            // Current word first, then the other candidates.
+            // Only the alternatives: the swiped word is already in the text.
             val cur = composing.toString()
-            st.setSuggestions(listOf(cur) + candidates.filter { it != cur })
+            st.setSuggestions(candidates.filter { it != cur }, boldBest = false)
             return
         }
         val typed = composing.toString()

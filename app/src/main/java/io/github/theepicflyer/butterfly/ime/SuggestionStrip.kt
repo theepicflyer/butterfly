@@ -50,6 +50,7 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
     private var slotL = FloatArray(0)
     private var slotR = FloatArray(0)
     private var bestSlot = -1
+    private var boldBest = true
     private val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val divider = Paint()
     private val fill = Paint()
@@ -65,9 +66,10 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
     private var pressedSlot = -1
     private var longFired = false
 
-    /** [ranked] best first. */
-    fun setSuggestions(ranked: List<String>) {
+    /** [ranked] best first. With [boldBest], the best one is bold: it's what a space would keep. */
+    fun setSuggestions(ranked: List<String>, boldBest: Boolean = true) {
         words = ranked
+        this.boldBest = boldBest
         layoutSlots()
         invalidate()
     }
@@ -164,7 +166,7 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
         divider.strokeWidth = density
         for (i in slots.indices) {
             val w = slots[i] ?: continue
-            val best = i == bestSlot
+            val best = boldBest && i == bestSlot
             val x = slotL[i]
             val slotW = slotR[i] - slotL[i]
             if (i == pressedSlot) {
