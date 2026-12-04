@@ -320,7 +320,6 @@ class SettingsActivity : ComponentActivity() {
                     else -> "Never split."
                 },
             )
-            SwitchRow("One-row letters", "Also on the suggestion bar.", Prefs.ONE_ROW, prefs.oneRow)
             SliderRow("One-row height", null, prefs.oneRowHeight, 100..250, 5, "%", Prefs.ONE_ROW_HEIGHT)
             SliderRow("Key height", null, prefs.keyHeight, 40..72, 1, " dp", Prefs.KEY_HEIGHT)
             SliderRow("Split width", null, prefs.splitWidth, 25..45, 1, "%", Prefs.SPLIT_WIDTH)
@@ -496,7 +495,7 @@ class SettingsActivity : ComponentActivity() {
     @Composable
     private fun SwitchRow(title: String, summary: String?, key: String, initial: Boolean) {
         var on by remember { mutableStateOf(initial) }
-        // Follow changes made elsewhere, e.g. the one-row button on the keyboard in the test box.
+        // Follow changes made elsewhere, e.g. on the keyboard open over the test box.
         DisposableEffect(key) {
             val l = SharedPreferences.OnSharedPreferenceChangeListener { sp, k -> if (k == key) on = sp.getBoolean(key, on) }
             prefs.sp.registerOnSharedPreferenceChangeListener(l)

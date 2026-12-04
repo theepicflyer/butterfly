@@ -62,7 +62,8 @@ class SettingsScreenshotTest {
             var t = 0f
             while (t < INTRO_LOOP_MS) {
                 ms = t
-                shadowOf(Looper.getMainLooper()).idle()
+                // The keyboard's own timers (word end, trail fade) run on the clock.
+                shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(33))
                 val bmp = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
                 view.draw(Canvas(bmp))
                 File(out, "%03d.png".format(frame++)).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }

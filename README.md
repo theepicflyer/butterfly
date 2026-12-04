@@ -15,7 +15,7 @@ To give the app more of the screen, the letters can collapse into a single row (
 1. Download `butterfly-<version>.apk` from the latest release (**Releases** on the repo page) and open it on the phone. Allow installs from that app if Android asks. Builds of open pull requests are under the **Actions** tab (artifact `butterfly-apk`).
 2. Open **Butterfly** from the app drawer.
 3. Tap **Turn on**, enable Butterfly, then come back and tap **Switch**. The card goes away once Butterfly is your keyboard.
-4. Swipe through the short animated intro (it moves to **How to swipe** at the bottom once done or skipped), and try it in the test box on the same screen.
+4. Swipe through the short animated intro to two-thumb swiping (it moves to **How to swipe** at the bottom once done or skipped), and try it in the test box on the same screen.
 
 Every build is signed with the same key (`keystore/debug.keystore`), so a newer APK installs over an older one.
 
@@ -47,7 +47,7 @@ Left half: `q w e r t / a s d f g / z x c v`. Right half: `y u i o p / h j k l /
 
 ## One-row letters
 
-Tap the arrows at the right end of the suggestion bar to put all the letters in one row, and again to bring the rows back; the keys slide into place. The keyboard is then about two thirds as tall. It stays the way you left it, folded and unfolded (also a switch in settings). "One-row height" sets how tall the row is (165% of a key row by default); the letters' up-and-down offset grows with it. Unfolded, the row sits a little further in from the screen edges.
+Tap the arrows at the right end of the suggestion bar to put all the letters in one row, and again to bring the rows back; the keys slide into place. The keyboard is then about two thirds as tall. It stays the way you left it, folded and unfolded. "One-row height" sets how tall the row is (165% of a key row by default); the letters' up-and-down offset grows with it. Unfolded, the row sits a little further in from the screen edges.
 
 ![Folded, one row](docs/keyboard-onerow-folded.png)
 
@@ -61,7 +61,7 @@ Tap the arrows at the right end of the suggestion bar to put all the letters in 
 
 ## Settings
 
-Split mode (auto when the screen is at least 600 dp wide, always, or never), one-row letters, one-row height, key height, split width, split edge margin, staggered or aligned split rows, how long both thumbs may be up mid-word, number row, emoji key (off: hold comma for emoji), apostrophe key (split), symbol hints, key popup, long-press delay, auto-capitalization (follows each app's sentence-caps setting; also "i" → "I"), double-space period, vibration strength (off, light, medium, strong), feeling the swipe as it moves, a double tick when a swiped word is recognized, swipe trails, autocorrect, offensive-word filter, and word learning. Sliders apply as you drag, so with the keyboard open over the test box you see sizes change live. Words you type twice that aren't in the dictionary are learned; names you capitalize twice stay capitalized.
+Split mode (auto when the screen is at least 600 dp wide, always, or never), one-row height, key height, split width, split edge margin, staggered or aligned split rows, how long both thumbs may be up mid-word, number row, emoji key (off: hold comma for emoji), apostrophe key (split), symbol hints, key popup, long-press delay, auto-capitalization (follows each app's sentence-caps setting; also "i" → "I"), double-space period, vibration strength (off, light, medium, strong), feeling the swipe as it moves, a double tick when a swiped word is recognized, swipe trails, autocorrect, offensive-word filter, and word learning. Sliders apply as you drag, so with the keyboard open over the test box you see sizes change live. Words you type twice that aren't in the dictionary are learned; names you capitalize twice stay capitalized.
 
 ## Privacy and swipe recording
 
