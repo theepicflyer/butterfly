@@ -30,8 +30,9 @@ A release is published automatically when a change that bumps `versionName` in `
 - Tap a suggestion to swap the word. Long-press a suggestion to stop it from appearing. When split, suggestions sit above the two halves, not over the middle where thumbs can't reach.
 - Hold a key for the symbol in its corner (digits on the top row, `@#$_&-+()` and `*"':;!?` below) and accented letters; slide to pick. Hold period for more punctuation, and symbol keys for their variants (½, €, ±, «…).
 - Slide left from backspace to select whole words; lift to delete them.
-- Hold comma for emoji (recently used first). Turn on "Emoji key" in settings for a dedicated ☺ key instead; holding comma then opens settings.
+- Hold comma for emoji (recently used first). Turn on "Emoji key" in settings for a dedicated emoji key instead; holding comma then opens settings.
 - Slide along the space bar to move the cursor. Long-press space to switch keyboards. The gear in the suggestion bar opens settings.
+- The enter key shows what the app's field will do: search, send, go/next, previous or done. Otherwise it is a plain enter arrow.
 - In password fields, and in fields an app marks as incognito (such as a browser's incognito tab), the keyboard turns dark gray and shows a lock or incognito icon. Nothing typed there is learned or recorded, and emoji used there are not added to recents.
 
 ![Incognito field](docs/keyboard-incognito.png)
@@ -82,6 +83,10 @@ Requires JDK 17+ and the Android SDK (platform 36). The settings screen uses Jet
 ./gradlew testDebugUnitTest   # decoder accuracy, touch handling, text editing
 ./gradlew assembleRelease     # app/build/outputs/apk/release/app-release.apk
 ```
+
+## Fonts and icons
+
+Key labels use [Google Sans Flex](https://github.com/googlefonts/googlesans-flex) at full roundness, licensed under the SIL Open Font License (`app/src/main/assets/fonts/OFL.txt`). Icons are [Material Symbols Rounded](https://github.com/google/material-design-icons) (Apache 2.0); the enter, arrow and check icons are drawn to match. `tools/build_font.py` and `tools/build_icons.py` regenerate them.
 
 ## Known gaps
 

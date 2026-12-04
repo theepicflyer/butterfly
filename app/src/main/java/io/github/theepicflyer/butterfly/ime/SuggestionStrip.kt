@@ -4,13 +4,13 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
 import android.text.TextUtils
 import android.text.TextPaint
 import android.view.MotionEvent
 import android.view.View
+import io.github.theepicflyer.butterfly.R
 import kotlin.math.roundToInt
 
 /**
@@ -54,7 +54,13 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
     private val divider = Paint()
     private val fill = Paint()
     private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val labelPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.LEFT }
+    private val labelPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.LEFT
+        typeface = KeyFont.get(context, 500, 14)
+    }
+    private val wordFont = KeyFont.get(context, 500, 18)
+    private val bestFont = KeyFont.get(context, 650, 18)
+    private val settingsIcon = KeyIcon(context, R.drawable.key_settings)
     private val handler = Handler(Looper.getMainLooper())
     private var pressedSlot = -1
     private var longFired = false
@@ -151,10 +157,7 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
                 labelPaint.textSize = h * 0.34f
                 canvas.drawText(it, left, h / 2 - (labelPaint.descent() + labelPaint.ascent()) / 2, labelPaint)
             }
-            paint.color = theme.textDim
-            paint.textSize = h * 0.45f
-            paint.typeface = Typeface.DEFAULT
-            canvas.drawText("⚙", width - h * 0.6f, h / 2 - (paint.descent() + paint.ascent()) / 2, paint)
+            settingsIcon.draw(canvas, width - h * 0.6f, h / 2, h * 0.5f, theme.textDim)
             return
         }
         divider.color = theme.divider
@@ -170,7 +173,7 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
             }
             paint.color = theme.text
             paint.textSize = h * 0.40f
-            paint.typeface = if (best) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            paint.typeface = if (best) bestFont else wordFont
             val text = TextUtils.ellipsize(w, paint, slotW - 12 * density, TextUtils.TruncateAt.END).toString()
             canvas.drawText(text, x + slotW / 2, h / 2 - (paint.descent() + paint.ascent()) / 2, paint)
             if (i > 0 && slotR[i - 1] == x) canvas.drawLine(x, h * 0.25f, x, h * 0.75f, divider)

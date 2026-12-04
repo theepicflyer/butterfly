@@ -18,7 +18,7 @@ Two-thumb swipe keyboard (Android IME) for foldables, built for the Pixel 10 Pro
 ```
 
 - Needs JDK 17+ and Android SDK platform 36 (`local.properties` → `/opt/android-sdk` in the cloud environment).
-- Maven Central (`repo.maven.apache.org`) sometimes returns 429 in cloud sessions. The environment's setup script installs `~/.gradle/init.d/maven-mirror.gradle`, which tries Google's mirror first. If it's missing, pass an init script with `-I` that adds `https://maven-central.storage-download.googleapis.com/maven2` in `beforeSettings`.
+- Maven Central (`repo.maven.apache.org`) sometimes returns 429 in cloud sessions. The environment's setup script installs `~/.gradle/init.d/maven-mirror.gradle`, which tries Google's mirror first. It only covers dependencies, not Gradle plugins: if plugin resolution gets 429s, pass another init script with `-I` that adds the same mirror to `pluginManagement` in `beforeSettings` (and to `dependencyResolutionManagement` if the installed one is missing). The mirror is `https://maven-central.storage-download.googleapis.com/maven2`.
 - Robolectric screenshot tests write PNGs to `app/build/screenshots/`. Look at them after UI changes. The README images in `docs/` are copies: `keyboard-unfolded.png`, `keyboard-folded.png`, `keyboard-popup.png` (from `keyboard-unfolded-popup.png`), `keyboard-incognito.png` (from `keyboard-unfolded-incognito.png`), `emoji-unfolded.png`.
 
 ## Where things are

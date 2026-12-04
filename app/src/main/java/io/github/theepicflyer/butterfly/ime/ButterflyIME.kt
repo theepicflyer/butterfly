@@ -19,6 +19,7 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.LinearLayout
 import android.widget.Toast
+import io.github.theepicflyer.butterfly.R
 import io.github.theepicflyer.butterfly.SettingsActivity
 import io.github.theepicflyer.butterfly.decoder.KeyGeometry
 import io.github.theepicflyer.butterfly.decoder.Lexicon
@@ -241,7 +242,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         kv.page = if (cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE ||
             cls == InputType.TYPE_CLASS_DATETIME
         ) Page.SYMBOLS else Page.LETTERS
-        kv.enterLabel = enterLabel()
+        kv.enterIcon = enterIcon()
         updateAutoCaps()
         updateSuggestions()
     }
@@ -288,14 +289,13 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         }
     }
 
-    private fun enterLabel(): String = if (multiLine) "⏎" else when (enterAction) {
-        EditorInfo.IME_ACTION_GO -> "Go"
-        EditorInfo.IME_ACTION_SEARCH -> "Search"
-        EditorInfo.IME_ACTION_SEND -> "Send"
-        EditorInfo.IME_ACTION_NEXT -> "Next"
-        EditorInfo.IME_ACTION_DONE -> "Done"
-        EditorInfo.IME_ACTION_PREVIOUS -> "Prev"
-        else -> "⏎"
+    private fun enterIcon(): Int = if (multiLine) R.drawable.key_enter else when (enterAction) {
+        EditorInfo.IME_ACTION_GO, EditorInfo.IME_ACTION_NEXT -> R.drawable.key_go
+        EditorInfo.IME_ACTION_SEARCH -> R.drawable.key_search
+        EditorInfo.IME_ACTION_SEND -> R.drawable.key_send
+        EditorInfo.IME_ACTION_DONE -> R.drawable.key_done
+        EditorInfo.IME_ACTION_PREVIOUS -> R.drawable.key_prev
+        else -> R.drawable.key_enter
     }
 
     override fun onUpdateSelection(

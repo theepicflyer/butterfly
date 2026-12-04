@@ -11,6 +11,7 @@ Plain Android Views (no Compose here). Built in `ButterflyIME.onCreateInputView`
 - `KeyboardTheme.kt`: Material You colors for light/dark, a fixed palette for private fields, `Privacy` and `PrivacyIcon`.
 - `Core.kt`: `Prefs` (SharedPreferences keys) and `Core` (dictionary, decoders, learned words; shared with the settings screen).
 - `SwipeLog.kt`: opt-in swipe recording (JSON lines, no-backup storage).
+- `KeyStyle.kt`: `KeyFont` (the bundled rounded Google Sans Flex, cached per weight and optical size) and `KeyIcon` (a tinted `res/drawable/key_*.xml`). All three views draw text with `KeyFont`.
 - `EmojiPanel.kt`, `Haptics.kt`.
 
 ## Behaviors to keep
@@ -18,6 +19,12 @@ Plain Android Views (no Compose here). Built in `ButterflyIME.onCreateInputView`
 - Holding comma opens emoji unless `Prefs.emojiKey` is on (then it opens settings and the letters page has an emoji key).
 - Private fields (`Privacy`: password variations, or `IME_FLAG_NO_PERSONALIZED_LEARNING`): no learning, no swipe recording, no emoji recents, private theme, icon in the strip, label on the space bar.
 - While swipe recording is on (and the field isn't private) the strip shows a red dot; tapping it opens settings.
+
+## Look
+
+- Every key label uses `KeyFont.WEIGHT` (530). Symbols one step heavier than letters and digits looked visibly heavier, so don't give them their own weight. Suggestions use 500, the best one 650.
+- Roundness barely shows at key-label size; most of the soft look comes from the font itself and the filled icons.
+- Icons are filled (shift, caps lock, backspace, emoji, gear). The enter key draws `KeyboardView.enterIcon`, set by `ButterflyIME.enterIcon()` from the field's action.
 
 ## Gotchas
 
