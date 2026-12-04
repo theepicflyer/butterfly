@@ -101,6 +101,16 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     var emojiKey = false
         set(value) { if (field != value) { field = value; rebuild() } }
 
+    /** The letters page is one row of letters above the bottom row ([Layouts.ROW_FULL]). */
+    var compact = false
+        set(value) {
+            if (field != value) {
+                field = value
+                cancelSession()
+                rebuild()
+            }
+        }
+
     /** Shown on the space bar, e.g. "Incognito" in private fields. */
     var spaceLabel: String? = null
         set(value) { if (field != value) { field = value; invalidate() } }
@@ -135,6 +145,16 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     val geometry: KeyGeometry? get() = model?.takeIf { it.hasLetters }?.geometry
     val isSplit: Boolean get() = model?.split == true
 
+    /** The letters are showing in one row. */
+    val isOneRow: Boolean get() = model?.oneRow == true
+
+    /**
+     * Height of the letters page with all its rows, for [width]: the emoji panel uses it, so it
+     * stays a usable size when the letters are in one row.
+     */
+    fun fullHeight(width: Int): Int =
+        if (!compact) height else placeFor(width, Page.LETTERS, compact = false).height.roundToInt()
+
     /** In split layouts, the empty middle between the halves (x from, x to); null otherwise. */
     val centerGap: Pair<Float, Float>?
         get() {
@@ -161,21 +181,24 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
 
     private fun modelFor(width: Int): KeyboardModel {
         val split = splitFor(width)
-        model?.let { if (it.width == width.toFloat() && it.split == split && it.page == page) return it }
-        val m = KeyboardModel.place(
-            page, split, width.toFloat(),
-            letterRowH = keyHeightDp * density,
-            halfFraction = halfFraction,
-            edgePad = (if (split) splitEdgeDp else 3f) * density,
-            topPad = 4 * density,
-            bottomPad = 4 * density,
-            numberRow = numberRow,
-            emojiKey = emojiKey,
-            stagger = stagger,
-        )
+        model?.let { if (it.width == width.toFloat() && it.split == split && it.page == page && it.compact == compact) return it }
+        val m = placeFor(width, page, compact)
         model = m
         return m
     }
+
+    private fun placeFor(width: Int, page: Page, compact: Boolean) = KeyboardModel.place(
+        page, splitFor(width), width.toFloat(),
+        letterRowH = keyHeightDp * density,
+        halfFraction = halfFraction,
+        edgePad = (if (splitFor(width)) splitEdgeDp else 3f) * density,
+        topPad = 4 * density,
+        bottomPad = 4 * density,
+        numberRow = numberRow,
+        emojiKey = emojiKey,
+        stagger = stagger,
+        compact = compact,
+    )
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec)
@@ -308,7 +331,9 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         popup?.let { if (it.ptr === p) { choose(it, x, y); return } }
         val d = hypot(x - p.x0, y - p.y0)
         if (p.isLetter) {
-            if (!p.slid && gesturesEnabled && d > m.keyW * TAP_SLOP) {
+            // On one row only sliding along it counts; the decoder ignores up and down anyway.
+            val slide = if (m.oneRow) abs(x - p.x0) else d
+            if (!p.slid && gesturesEnabled && slide > m.keyW * TAP_SLOP) {
                 p.slid = true
                 session?.swiped = true
             }
@@ -529,8 +554,14 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         for (p in pointers.values) {
             if (p.isLetter && !p.longFired) m.keyAt(p.lastX, p.lastY)?.let { if (!p.slid) pressed.add(it) } else pressed.add(p.key)
         }
+        if (m.oneRow) drawRowBackdrop(canvas, m)
         for (k in m.keys) {
             val code = k.code
+            val strip = m.stripOf(k)
+            if (strip != null) {
+                drawRowLetter(canvas, m, k, strip, k in pressed, upper)
+                continue
+            }
             val isFn = code == Codes.SHIFT || code == Codes.DELETE || code == Codes.SYMBOLS ||
                 code == Codes.LETTERS || code == Codes.SYMBOLS2 || code == Codes.EMOJI
             val isEnter = code == Codes.ENTER
@@ -599,6 +630,43 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         if (trails) drawTrails(canvas, m)
         drawPreviews(canvas, m, upper)
         popup?.let { drawPopup(canvas, it, m) }
+    }
+
+    private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    /**
+     * One-row letters sit on the keyboard's background, no key caps. Thin rules above and below
+     * each half's strip set the row apart from the suggestions and the keys.
+     */
+    private fun drawRowBackdrop(canvas: Canvas, m: KeyboardModel) {
+        val gap = 3 * density
+        linePaint.color = theme.divider
+        linePaint.strokeWidth = density
+        for (strip in m.strips) {
+            canvas.drawLine(strip.left + gap, strip.top + gap, strip.right - gap, strip.top + gap, linePaint)
+            canvas.drawLine(strip.left + gap, strip.bottom - gap, strip.right - gap, strip.bottom - gap, linePaint)
+        }
+    }
+
+    /** A one-row letter, drawn on the background; the pressed one gets a highlight. */
+    private fun drawRowLetter(canvas: Canvas, m: KeyboardModel, k: PlacedKey, strip: PlacedKey, pressed: Boolean, upper: Boolean) {
+        val gap = 3 * density
+        val top = strip.top + gap
+        val bottom = strip.bottom - gap
+        if (pressed) {
+            val inset = 1.5f * density
+            keyPaint.color = theme.keyPressed
+            rect.set(maxOf(k.left + inset, strip.left + gap), top, minOf(k.right - inset, strip.right - gap), bottom)
+            canvas.drawRoundRect(rect, 6 * density, 6 * density, keyPaint)
+        }
+        val slotW = k.right - k.left
+        val label = if (upper) k.spec.label.uppercase() else k.spec.label
+        textPaint.textSize = minOf(m.keyH * 0.40f, slotW * if (upper) 0.75f else 0.85f)
+        textPaint.typeface = keyFont
+        textPaint.color = theme.text
+        // Staggered a little by the letter's row on the full layout, so a group reads as a column.
+        val lift = (Layouts.qwertyRow(k.spec.label[0]) - 1) * (bottom - top) * ROW_STAGGER
+        canvas.drawText(label, k.cx, (top + bottom) / 2 + lift - (textPaint.descent() + textPaint.ascent()) / 2, textPaint)
     }
 
     /** A bubble with the character above each key being tapped. */
@@ -689,5 +757,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         const val SLIDE_START_DP = 24f
         const val CURSOR_STEP_DP = 16f
         const val DELETE_STEP_DP = 48f
+        /** One-row letters: how far a top- or bottom-row letter is moved off the middle, in strip heights. */
+        const val ROW_STAGGER = 0.09f
     }
 }

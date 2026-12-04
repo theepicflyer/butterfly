@@ -21,6 +21,9 @@ import kotlin.math.sqrt
  *
  * With a single stroke the whole word is traced by one finger (ordinary swipe typing).
  *
+ * On the one-row layout ([KeyGeometry.rowY]) every letter is on one row, so strokes are
+ * moved onto it first and only their left-right movement counts.
+ *
  * Matching: each stroke is compared with the ideal path through its letters' key centers
  * using dynamic time warping (DTW) over arc-length resampled points. The spatial cost is
  * combined with the word's frequency, then the best few are re-ranked by timing.
@@ -242,7 +245,7 @@ class GestureDecoder(private val lex: Lexicon) {
     }
 
     private fun prepareAll(strokesIn: List<Stroke>, geo: KeyGeometry): List<Prep> {
-        val strokes = strokesIn.sortedBy { it.startTime }
+        val strokes = strokesIn.map { geo.onRow(it) }.sortedBy { it.startTime }
         val t0 = strokes[0].startTime
         val preps = strokes.map { prepare(it, geo, t0) }
         if (preps.size >= 2) {

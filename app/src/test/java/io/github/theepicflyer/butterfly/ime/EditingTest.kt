@@ -401,6 +401,55 @@ class EditingTest {
         assertEquals("form letter", text.lowercase())
     }
 
+    /** Taps the one-row button and lays the keyboard out again, as Android would. */
+    private fun toggleOneRow() {
+        ime.onToggleCompact()
+        shadowOf(Looper.getMainLooper()).idle()
+        root.measure(View.MeasureSpec.makeMeasureSpec(2076, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
+        root.layout(0, 0, 2076, root.measuredHeight)
+        geo = keyboard.geometry!!
+    }
+
+    @Test
+    fun oneRowButtonSwitchesLettersAndSwipingStillWorks() {
+        val strip = child<SuggestionStrip>()
+        val tall = keyboard.height
+        toggleOneRow()
+        assertTrue(Prefs(ime).oneRow)
+        assertTrue(strip.compact)
+        assertTrue(keyboard.isOneRow)
+        assertTrue(keyboard.height < tall * 0.65)
+        swipe("hello")
+        swipe("world")
+        assertEquals("Hello world", text)
+        // The emoji panel keeps its usual size.
+        ime.onKeyLongPress(','.code)
+        assertEquals(tall + strip.height, child<EmojiPanel>().layoutParams.height)
+        ime.onEmojiKey(Codes.LETTERS)
+        toggleOneRow()
+        assertFalse(Prefs(ime).oneRow)
+        assertFalse(keyboard.isOneRow)
+        assertEquals(tall, keyboard.height)
+    }
+
+    @Test
+    fun oneRowAutocorrectFixesTapsThatSpellAnotherWord() {
+        // On one row H sits next to N, so "on" tapped a letter off reads "oh", a real word.
+        // (One row first: typing "oh" teaches it, and then it is no longer replaced.)
+        toggleOneRow()
+        tap("oh")
+        ime.onKey(Codes.SPACE)
+        assertEquals("On ", text)
+        // A real word is kept when the other is not clearly more likely ("but" is 3 letters away).
+        tap("nut")
+        ime.onKey(Codes.SPACE)
+        assertEquals("On nut ", text)
+        toggleOneRow()
+        tap("oh")
+        ime.onKey(Codes.SPACE)
+        assertEquals("On nut oh ", text) // all rows: a real word is left alone
+    }
+
     @Test
     fun autocorrectAndUndo() {
         // 'k' typed where 'l' was meant.

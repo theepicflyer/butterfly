@@ -16,10 +16,11 @@ import kotlin.math.roundToInt
 /**
  * Word suggestions above the keys. The best word sits in the middle slot, the rest alternate
  * outwards. In split layouts nothing goes over the empty middle (see [gap]): the best word sits
- * next to it on the left, the second next to it on the right. With nothing to show, a gear on the right opens settings. In password and
- * incognito fields an icon on the left says so, and while swipes are being recorded a red dot
- * does (each with a label when there are no suggestions).
- * Space for that icon is always kept free (mirrored on the right), so the slots never shift.
+ * next to it on the left, the second next to it on the right. In password and incognito fields
+ * an icon on the left says so, and while swipes are being recorded a red dot does (each with a
+ * label when there are no suggestions). On the right, always, a button switches the letters
+ * between one row and all rows ([compact]); with nothing to show, a gear next to it opens
+ * settings. The space at each end is always kept free, so the slots never shift.
  */
 @SuppressLint("ViewConstructor")
 class SuggestionStrip(context: Context, private val listener: Listener) : View(context) {
@@ -28,6 +29,9 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
         fun onSuggestionPicked(word: String)
         fun onSuggestionLongPress(word: String)
         fun onOpenSettings()
+
+        /** The one-row / all-rows button was tapped. */
+        fun onToggleCompact() {}
     }
 
     var theme = KeyboardTheme.from(context)
@@ -39,6 +43,10 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
     /** Swipes in this field are being recorded (the setting is on and the field isn't private). */
     var recording = false
         set(value) { if (field != value) { field = value; layoutSlots(); invalidate() } }
+
+    /** The letters are in one row: the button on the right offers all rows (else one row). */
+    var compact = false
+        set(value) { if (field != value) { field = value; invalidate() } }
 
     /** In split layouts, the empty middle between the halves (x from, x to), which thumbs can't reach. */
     var gap: Pair<Float, Float>? = null
@@ -63,6 +71,8 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
     private val wordFont = KeyFont.get(context, 500, 18)
     private val bestFont = KeyFont.get(context, 650, 18)
     private val settingsIcon = KeyIcon(context, R.drawable.key_settings)
+    private val oneRowIcon = KeyIcon(context, R.drawable.key_one_row)
+    private val allRowsIcon = KeyIcon(context, R.drawable.key_all_rows)
     private val handler = Handler(Looper.getMainLooper())
     private var pressedSlot = -1
     private var longFired = false
@@ -86,10 +96,10 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
         }
 
     /**
-     * Width kept free on the left for the privacy icon or recording dot, and on the right to keep
-     * the slots centered. Always reserved, so suggestions don't move when the icon comes and goes.
+     * Width kept free on the left for the privacy icon or recording dot, and on the right for the
+     * one-row button. Always reserved, so suggestions don't move when the icon comes and goes.
      */
-    private fun iconW(): Float = height * 0.7f
+    private fun iconW(): Float = height * 0.9f
 
     private fun layoutSlots() {
         val left = iconW()
@@ -146,6 +156,11 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill) // not drawColor: the parent doesn't clip
         val h = height.toFloat()
         val left = iconW()
+        if (pressedSlot == TOGGLE) {
+            fill.color = theme.keyPressed
+            canvas.drawCircle(width - left / 2, h / 2, minOf(left, h) * 0.48f, fill)
+        }
+        (if (compact) allRowsIcon else oneRowIcon).draw(canvas, width - left / 2, h / 2, h * 0.5f, theme.textDim)
         if (privacy != Privacy.NONE) {
             PrivacyIcon.draw(canvas, privacy, left / 2, h / 2, h * 0.5f, theme.textDim, iconPaint)
         } else if (recording) {
@@ -159,7 +174,7 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
                 labelPaint.textSize = h * 0.34f
                 canvas.drawText(it, left, h / 2 - (labelPaint.descent() + labelPaint.ascent()) / 2, labelPaint)
             }
-            settingsIcon.draw(canvas, width - h * 0.6f, h / 2, h * 0.5f, theme.textDim)
+            settingsIcon.draw(canvas, width - left - h * 0.5f, h / 2, h * 0.5f, theme.textDim)
             return
         }
         divider.color = theme.divider
@@ -195,8 +210,10 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 longFired = false
-                if (words.isEmpty()) {
-                    pressedSlot = if (e.x > width - height * 1.4f) SETTINGS else -1
+                if (e.x >= width - iconW()) {
+                    pressedSlot = TOGGLE
+                } else if (words.isEmpty()) {
+                    pressedSlot = if (e.x > width - iconW() - height) SETTINGS else -1
                 } else {
                     pressedSlot = slotAt(e.x) // -1 over the icon or the gap
                     if (pressedSlot >= 0) handler.postDelayed(longPress, 500)
@@ -208,8 +225,11 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
                 val slot = pressedSlot
                 pressedSlot = -1
                 if (!longFired) {
-                    if (slot == SETTINGS) listener.onOpenSettings()
-                    else slots.getOrNull(slot)?.let { listener.onSuggestionPicked(it) }
+                    when (slot) {
+                        SETTINGS -> listener.onOpenSettings()
+                        TOGGLE -> listener.onToggleCompact()
+                        else -> slots.getOrNull(slot)?.let { listener.onSuggestionPicked(it) }
+                    }
                 }
                 invalidate()
             }
@@ -225,5 +245,6 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
     companion object {
         const val HEIGHT_DP = 44
         private const val SETTINGS = -2
+        private const val TOGGLE = -3
     }
 }

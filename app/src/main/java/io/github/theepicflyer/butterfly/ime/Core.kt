@@ -42,6 +42,8 @@ class Prefs(context: Context) {
     val longPressMs: Int get() = sp.getInt(LONG_PRESS_MS, 350)
     /** A dedicated emoji key. Off: hold comma for emoji. */
     val emojiKey: Boolean get() = sp.getBoolean(EMOJI_KEY, false)
+    /** Letters in one row; switched on the fly from the suggestion bar. */
+    val oneRow: Boolean get() = sp.getBoolean(ONE_ROW, false)
 
     companion object {
         const val NAME = "butterfly"
@@ -67,6 +69,7 @@ class Prefs(context: Context) {
         const val SPLIT_STAGGER = "split_stagger"
         const val LONG_PRESS_MS = "long_press_ms"
         const val EMOJI_KEY = "emoji_key"
+        const val ONE_ROW = "one_row"
         const val RECENT_EMOJI = "recent_emoji"
         const val COLLECT_POS = "collect_pos" // next phrase on the collection screen
     }

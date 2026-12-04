@@ -3,6 +3,7 @@
 package io.github.theepicflyer.butterfly
 
 import android.content.Intent
+import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -64,6 +65,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -345,6 +347,13 @@ class SettingsActivity : ComponentActivity() {
                     else -> "Never split."
                 },
             )
+            SwitchRow(
+                "One-row letters",
+                "All letters in one row, in QWERTY's columns (q a z, w s x, …): about half the height. " +
+                    "The arrows at the right of the suggestion bar switch it on the fly.",
+                Prefs.ONE_ROW,
+                prefs.oneRow,
+            )
             SliderRow("Width of each half", null, prefs.splitWidth, 25..45, 1, "%", Prefs.SPLIT_WIDTH)
             SliderRow(
                 "Space at the screen edges",
@@ -552,6 +561,12 @@ class SettingsActivity : ComponentActivity() {
     @Composable
     private fun SwitchRow(title: String, summary: String?, key: String, initial: Boolean) {
         var on by remember { mutableStateOf(initial) }
+        // Follow changes made elsewhere, e.g. the one-row button on the keyboard in the test box.
+        DisposableEffect(key) {
+            val l = SharedPreferences.OnSharedPreferenceChangeListener { sp, k -> if (k == key) on = sp.getBoolean(key, on) }
+            prefs.sp.registerOnSharedPreferenceChangeListener(l)
+            onDispose { prefs.sp.unregisterOnSharedPreferenceChangeListener(l) }
+        }
         Row(
             Modifier
                 .fillMaxWidth()

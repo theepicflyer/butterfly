@@ -4,6 +4,8 @@ A two-thumb swipe keyboard for Android foldables, built for the Pixel 10 Pro Fol
 
 When the phone is unfolded, the keyboard splits into two halves at the screen edges, with the gap over the hinge. Your left thumb swipes the left half and your right thumb swipes the right half, both at the same time. When folded, it is a normal full keyboard that you can swipe with one finger.
 
+To give the app more of the screen, the letters can collapse into a single row (inspired by Minuum), folded or unfolded. Swiping and tapping still work.
+
 ![Unfolded: split layout with a two-thumb swipe in progress](docs/keyboard-unfolded.png)
 
 ![Folded: full layout](docs/keyboard-folded.png)
@@ -41,9 +43,23 @@ A release is published automatically when a change that bumps `versionName` in `
 
 Left half: `q w e r t / a s d f g / z x c v`. Right half: `y u i o p / h j k l / b n m`. Rows are staggered as on a regular keyboard: A half a key right of Q, Z a whole key right of A behind a wide shift key (turn off "Stagger split rows" to line them up). The halves sit a little in from the screen edges ("Space at the screen edges"). Apostrophe is on the symbols page and on hold-period.
 
+## One-row letters
+
+Tap the arrows at the right end of the suggestion bar to put all the letters in one row, and again to bring the rows back. The keyboard is then about half as tall. It stays the way you left it, folded and unfolded (also a switch in settings).
+
+![Folded, one row](docs/keyboard-onerow-folded.png)
+
+![Unfolded, one row with two thumbs](docs/keyboard-onerow-unfolded.png)
+
+- The row is QWERTY squashed flat: each column of the keyboard (`q a z`, `w s x`, `e d c`, …) becomes a group of letters, top-row letter first, so every letter stays about where your thumb expects it left to right. Letters sit slightly higher or lower to show their usual row, but only left-right position counts. The row is a bit taller than a normal key row. Unfolded, the row is cut between `g` and `b`, so each thumb has the same letters as on the split layout.
+- Swipe along the row as usual, with one finger or two thumbs. Only left-right movement counts; drifting up or down doesn't matter. Where the path turns and ends says the most; letters passed on a straight run are mostly left to the dictionary.
+- Taps are corrected more boldly than on the full layout: a tap that hits the letter next door and spells another real word ("oh" for "on") is fixed when the intended word is clearly more likely. Backspace right after undoes it, as usual.
+- The bottom row keeps shift, ?123, comma, space, period, backspace and enter. Symbol pages and emoji open at full size. Hold a letter for its symbol and accents as usual (there is no room for the corner hints).
+- One row is less accurate than the full layout, since letters are packed closer and only one direction carries information (see the table below), so check the suggestion bar more often.
+
 ## Settings
 
-Number row, emoji key (off: hold comma for emoji), long-press symbol hints, popup on key press, long-press delay, auto-capitalization (follows each app's sentence-caps setting; also "i" → "I"), double-space period, split mode (auto when the screen is at least 600 dp wide, always, or never), width of each half, space between each half and the screen edge, staggered or aligned split rows, key height, how long both thumbs may be up mid-word, vibration strength (off, light, medium, strong), feeling the swipe as it moves, a double tick when a swiped word is recognized, swipe trails, autocorrect, offensive-word filter, and word learning. Words you type twice that aren't in the dictionary are learned; names you capitalize twice stay capitalized.
+One-row letters, number row, emoji key (off: hold comma for emoji), long-press symbol hints, popup on key press, long-press delay, auto-capitalization (follows each app's sentence-caps setting; also "i" → "I"), double-space period, split mode (auto when the screen is at least 600 dp wide, always, or never), width of each half, space between each half and the screen edge, staggered or aligned split rows, key height, how long both thumbs may be up mid-word, vibration strength (off, light, medium, strong), feeling the swipe as it moves, a double tick when a swiped word is recognized, swipe trails, autocorrect, offensive-word filter, and word learning. Words you type twice that aren't in the dictionary are learned; names you capitalize twice stay capitalized.
 
 ## Privacy and swipe recording
 
@@ -76,10 +92,16 @@ Accuracy on simulated noisy swipes (`DecoderAccuracyTest`):
 | Two thumbs, split, common words | 92% | 99% |
 | Two thumbs, split, random words from the top 10k | 87% | 97% |
 | One finger, full layout, common words | 87% | 95% |
+| One row, two thumbs, split, common words | 78% | 92% |
+| One row, two thumbs, split, random words from the top 10k | 54% | 81% |
+| One row, one finger, folded, common words | 63% | 81% |
+| One row, two thumbs, folded, common words | 76% | 90% |
+
+On one row, the decoder moves every touch onto the row and reads only left-right position. The same settings scored best there; none of the decoder's tuning knobs moved one-row accuracy by more than a point or two. Tapped words on one row are corrected right 97% of the time in simulation (taps aimed within 0.2 key widths).
 
 On a real recording of 186 two-thumb swipes on the folded phone (intended words checked by hand), top-1 is 80%; before strokes could cross the middle it was 60%. On the collected recordings (156 swipes, folded and split) it is 79%. `RecordedSwipesTest` replays the collected recordings in `app/src/test/recordings/` and fails if top-1 drops below a floor.
 
-Decoding takes about 3 ms per word on a desktop JVM.
+Decoding takes about 3 ms per word on a desktop JVM, two to three times that on one row (more words fit a one-dimensional path).
 
 ## Build
 
@@ -101,6 +123,6 @@ Butterfly is licensed under the [Apache License 2.0](LICENSE). It bundles files 
 
 ## Known gaps
 
-- Tuned mostly on simulated swipes and two real recordings; more collected test swipes (see above) will help.
+- Tuned mostly on simulated swipes and two real recordings; more collected test swipes (see above) will help. One-row letters are tuned only on simulated swipes and taps so far; collected one-row swipes are marked `oneRow` in the file.
 - English only. No emoji search, skin tones, GIFs, clipboard or voice typing (long-press space to switch to Gboard for those).
 - No next-word prediction or emoji suggestions; suggestions are for the current word.
