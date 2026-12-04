@@ -14,6 +14,10 @@ import java.util.concurrent.Executors
  * (`assets/phrases_en.txt`), so the file holds nothing personal and can be checked in as a
  * decoder test (`app/src/test/recordings/`).
  *
+ * Every swipe is one word of the phrase, in order, whatever it was decoded as: the label is
+ * the word at [word], and each swipe moves [word] on. Deleting the swiped word moves it back.
+ * The screen and the keyboard share a process, so this is plain state, used on the main thread.
+ *
  * Same format as [SwipeLog] (without "time" and the outcome fields), plus "label" and "phrase".
  */
 object CollectLog {
@@ -21,11 +25,56 @@ object CollectLog {
     const val FILE = "collected.jsonl"
     private const val MAX_BYTES = 25L * 1024 * 1024
 
-    /**
-     * The phrase on screen while the collection screen is in front, else null. Read by the
-     * keyboard, which runs in the same process; set on the main thread.
-     */
-    var phrase: String? = null
+    private var current: String? = null
+    private var active = false
+
+    /** The phrase on screen while the collection screen is in front, else null. */
+    val phrase: String? get() = if (active) current else null
+
+    /** Index of the word of [phrase] the next swipe is meant to be. */
+    var word = 0
+        private set
+
+    /** Told whenever [word] changes. */
+    var onProgress: (() -> Unit)? = null
+
+    /** The collection screen shows [phrase]; a different phrase starts at its first word. */
+    fun show(phrase: String) {
+        if (phrase != current) {
+            current = phrase
+            word = 0
+        }
+        active = true
+    }
+
+    /** Back to the first word of the phrase on screen. */
+    fun restart() {
+        word = 0
+    }
+
+    /** The collection screen is no longer in front. */
+    fun hide() {
+        active = false
+    }
+
+    fun words(phrase: String): List<String> = phrase.split(' ').filter { it.isNotBlank() }
+
+    /** The word the next swipe is meant to be; null without a phrase or past its end. */
+    val label: String? get() = phrase?.let { words(it).getOrNull(word) }
+
+    /** A swipe was made for [label]: on to the next word. */
+    fun advance() {
+        word++
+        onProgress?.invoke()
+    }
+
+    /** The last swiped word was deleted: it is to be swiped again. */
+    fun back() {
+        if (word > 0) {
+            word--
+            onProgress?.invoke()
+        }
+    }
 
     private val io = Executors.newSingleThreadExecutor()
     private var file: File? = null
@@ -36,20 +85,11 @@ object CollectLog {
         file = file(context)
     }
 
-    /**
-     * The word of [phrase] the next swipe is meant to be, given the text before the cursor:
-     * one past the words already written. Null past the end of the phrase.
-     */
-    fun expectedWord(phrase: String, before: CharSequence?): String? {
-        val done = before?.split(' ', '\n')?.count { it.isNotBlank() } ?: 0
-        return phrase.split(' ').filter { it.isNotBlank() }.getOrNull(done)
-    }
-
-    /** A swiped word meant to be [label] (null if past the end of the phrase) was decoded as [candidates]. */
-    fun gesture(strokes: List<Stroke>, geometry: KeyGeometry, split: Boolean, candidates: List<String>, phrase: String, label: String?) {
+    /** A swiped word meant to be [label] was decoded as [candidates]. */
+    fun gesture(strokes: List<Stroke>, geometry: KeyGeometry, split: Boolean, candidates: List<String>, phrase: String, label: String) {
         if (candidates.isEmpty() || strokes.isEmpty()) return
         val line = SwipeLog.swipeJson(strokes, geometry, split, candidates)
-            .put("label", label ?: JSONObject.NULL)
+            .put("label", label)
             .put("phrase", phrase)
             .toString()
         val f = file ?: return

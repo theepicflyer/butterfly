@@ -27,6 +27,8 @@ A release is published automatically when a change that bumps `versionName` in `
 - A thumb can rest on a key while the other works, which also types a repeated letter ("people": the left thumb holds E).
 - Taps still work for typing letter by letter, with autocorrect. Backspace right after an autocorrection undoes it.
 - Backspace right after a swipe deletes the whole word.
+- You can feel a swipe as it moves: a soft tick for each key your thumb passes (quicker when you move faster), a firmer tick where the path bends and a click where it turns back. Turn off "Feel the swipe" in settings to stop it.
+- To fix a word, put the cursor at its end or backspace into it: it becomes the word being typed again, with suggestions, and letters you add join it, so autocorrect looks at the whole word. A word you only backspace onto is left as it is.
 - After a swipe, the suggestion bar shows the other likely words (not the one already typed); tap one to swap it in. Long-press a suggestion to stop it from appearing. When split, suggestions sit above the two halves, not over the middle where thumbs can't reach.
 - Hold a key for the symbol in its corner (digits on the top row, `@#$_&-+()` and `*"':;!?` below) and accented letters; slide to pick. Hold period for more punctuation, and symbol keys for their variants (½, €, ±, «…).
 - Slide left from backspace to select whole words (about one key width per word); lift to delete them. Slides on space and backspace cover the same distance folded and split.
@@ -41,7 +43,7 @@ Left half: `q w e r t / a s d f g / z x c v`. Right half: `y u i o p / h j k l /
 
 ## Settings
 
-Number row, emoji key (off: hold comma for emoji), long-press symbol hints, popup on key press, long-press delay, auto-capitalization (follows each app's sentence-caps setting; also "i" → "I"), double-space period, split mode (auto when the screen is at least 600 dp wide, always, or never), width of each half, staggered or aligned split rows, key height, how long both thumbs may be up mid-word, vibration strength (off, light, medium, strong) and a double tick when a swiped word is recognized, swipe trails, autocorrect, offensive-word filter, and word learning. Words you type twice that aren't in the dictionary are learned; names you capitalize twice stay capitalized.
+Number row, emoji key (off: hold comma for emoji), long-press symbol hints, popup on key press, long-press delay, auto-capitalization (follows each app's sentence-caps setting; also "i" → "I"), double-space period, split mode (auto when the screen is at least 600 dp wide, always, or never), width of each half, staggered or aligned split rows, key height, how long both thumbs may be up mid-word, vibration strength (off, light, medium, strong), feeling the swipe as it moves, a double tick when a swiped word is recognized, swipe trails, autocorrect, offensive-word filter, and word learning. Words you type twice that aren't in the dictionary are learned; names you capitalize twice stay capitalized.
 
 ## Privacy and swipe recording
 
@@ -55,7 +57,7 @@ Butterfly has no internet permission. It stores only the learned-words file and,
 
 Add `-Dgrid='sigma=0.3;lm=1.2|sigma=0.4'` to compare decoder settings, or `-Dexplain='12:the,tge'` to see why a recorded swipe (line 12, from 0) scored those words as it did.
 
-"Collect test swipes" opens a screen that shows ready-made everyday phrases (`assets/phrases_en.txt`) to swipe one word at a time. Each swipe in that screen's text field is saved with the word it was meant to be (`label`) and the phrase, so the file holds nothing you wrote yourself and the labels need no checking. The next word to swipe is highlighted; a phrase moves on by itself once it's written exactly, or with "Next phrase". Wrong words can be left in or deleted and swiped again. "Save…" exports the file. Collected files go in `app/src/test/recordings/`, where `RecordedSwipesTest` replays them on every test run.
+"Collect test swipes" opens a screen that shows ready-made everyday phrases (`assets/phrases_en.txt`) to swipe one word at a time. Each swipe in that screen's text field is saved as the next word of the phrase (`label`), whatever it was read as, so the file holds nothing you wrote yourself and the labels need no checking. The word to swipe is highlighted and moves on with every swipe. When every word has had a swipe, the phone buzzes and the next phrase slides in. Deleting a swiped word steps back one word; "Skip phrase" moves on without finishing. "Save…" exports the file. Collected files go in `app/src/test/recordings/`, where `RecordedSwipesTest` replays them on every test run.
 
 ## How the decoder works
 
@@ -75,7 +77,7 @@ Accuracy on simulated noisy swipes (`DecoderAccuracyTest`):
 | Two thumbs, split, random words from the top 10k | 87% | 97% |
 | One finger, full layout, common words | 87% | 95% |
 
-On a real recording of 186 two-thumb swipes on the folded phone (intended words checked by hand), top-1 is 80%; before strokes could cross the middle it was 60%. `RecordedSwipesTest` replays the collected recordings in `app/src/test/recordings/` and fails if top-1 drops below a floor.
+On a real recording of 186 two-thumb swipes on the folded phone (intended words checked by hand), top-1 is 80%; before strokes could cross the middle it was 60%. On the first collected recording (137 swipes, 80 folded and 57 split) it is 77% (87% top-3). `RecordedSwipesTest` replays the collected recordings in `app/src/test/recordings/` and fails if top-1 drops below a floor.
 
 Decoding takes about 3 ms per word on a desktop JVM.
 
@@ -99,6 +101,6 @@ Butterfly is licensed under the [Apache License 2.0](LICENSE). It bundles files 
 
 ## Known gaps
 
-- Tuned mostly on simulated swipes and one real recording; collected test swipes (see above) are the next step.
+- Tuned mostly on simulated swipes and two real recordings; more collected test swipes (see above) will help.
 - English only. No emoji search, skin tones, GIFs, clipboard or voice typing (long-press space to switch to Gboard for those).
 - No next-word prediction or emoji suggestions; suggestions are for the current word.

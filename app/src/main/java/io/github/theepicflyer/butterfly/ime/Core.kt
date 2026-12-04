@@ -23,6 +23,8 @@ class Prefs(context: Context) {
     /** 0 off, 1 light, 2 medium, 3 strong. Older versions stored an on/off switch. */
     val vibration: Int get() = sp.getInt(VIBRATION, if (sp.getBoolean(VIBRATE, true)) 2 else 0)
     val wordTick: Boolean get() = sp.getBoolean(WORD_TICK, true)
+    /** Feel a moving swipe (keys passing, corners, turns). */
+    val swipeFeel: Boolean get() = sp.getBoolean(SWIPE_FEEL, true)
     val recordSwipes: Boolean get() = sp.getBoolean(RECORD_SWIPES, false)
     val trails: Boolean get() = sp.getBoolean(TRAILS, true)
     val autocorrect: Boolean get() = sp.getBoolean(AUTOCORRECT, true)
@@ -48,6 +50,7 @@ class Prefs(context: Context) {
         const val VIBRATE = "vibrate" // old on/off switch, read only for migration
         const val VIBRATION = "vibration"
         const val WORD_TICK = "word_tick"
+        const val SWIPE_FEEL = "swipe_feel"
         const val RECORD_SWIPES = "record_swipes"
         const val TRAILS = "trails"
         const val AUTOCORRECT = "autocorrect"
