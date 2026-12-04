@@ -131,6 +131,8 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
                 insets
             }
         }
+        // Keep suggestions off the middle gap of a split layout, which thumbs can't reach.
+        kv.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> st.gap = kv.centerGap }
         keyboard = kv
         strip = st
         emoji = ep
@@ -154,6 +156,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         root?.setBackgroundColor(t.background)
         keyboard?.spaceLabel = privacy.label.takeIf { privacy != Privacy.NONE }?.lowercase()
         strip?.privacy = privacy
+        strip?.recording = recording
         emoji?.saveRecents = privacy == Privacy.NONE
         setNavigationBarInk(light = t.isLight)
     }
@@ -191,6 +194,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         kv.numberRow = prefs.numberRow
         kv.emojiKey = prefs.emojiKey
         kv.rebuild()
+        strip?.recording = recording
     }
 
     override fun onSharedPreferenceChanged(sp: SharedPreferences?, key: String?) {

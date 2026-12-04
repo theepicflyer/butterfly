@@ -174,6 +174,44 @@ class EditingTest {
     }
 
     @Test
+    fun splitSuggestionsStayOffTheMiddle() {
+        val strip = child<SuggestionStrip>()
+        val gap = strip.gap!!
+        assertEquals(keyboard.centerGap, gap)
+        swipe("hello")
+        val shown = strip.shownSlots()
+        assertEquals(4, shown.size)
+        for ((_, from, to) in shown) assertTrue(to <= gap.first || from >= gap.second)
+        // The current word sits right next to the gap on the left.
+        assertEquals("Hello", shown.single { it.third == gap.first }.first)
+    }
+
+    @Test
+    fun recordingShowsADotExceptInPrivateFields() {
+        val strip = child<SuggestionStrip>()
+        val sp = ime.getSharedPreferences(Prefs.NAME, 0)
+        assertFalse(strip.recording)
+        sp.edit().putBoolean(Prefs.RECORD_SWIPES, true).commit()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(strip.recording)
+
+        val info = EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
+        ime.onStartInputView(info, false)
+        assertFalse(strip.recording) // nothing is recorded here
+        info.inputType = InputType.TYPE_CLASS_TEXT
+        info.imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        ime.onStartInputView(info, false)
+        assertFalse(strip.recording)
+        info.imeOptions = 0
+        ime.onStartInputView(info, false)
+        assertTrue(strip.recording)
+
+        sp.edit().putBoolean(Prefs.RECORD_SWIPES, false).commit()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(strip.recording)
+    }
+
+    @Test
     fun passwordAndIncognitoFieldsLookDifferent() {
         val strip = child<SuggestionStrip>()
         assertEquals(Privacy.NONE, strip.privacy)

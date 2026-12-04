@@ -354,7 +354,8 @@ class KeyboardViewTest {
             }
             root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
             root.layout(0, 0, width, root.measuredHeight)
-            strip.setSuggestions(listOf("there", "three", "these"))
+            strip.gap = kv.centerGap
+            strip.setSuggestions(listOf("there", "three", "these", "theme"))
             // A two-thumb swipe in progress: left thumb T -> E -> R -> E, right thumb resting on H.
             val touch = Touch(kv)
             val c = { ch: Char -> kv.keyFor(ch.code)!!.let { it.cx to it.cy } }
@@ -390,6 +391,16 @@ class KeyboardViewTest {
             strip.theme = kv.theme
             strip.privacy = Privacy.NONE
             kv.spaceLabel = null
+
+            // Swipe recording on.
+            strip.recording = true
+            for ((suffix, words) in listOf("" to listOf("there", "three", "these"), "-idle" to emptyList())) {
+                strip.setSuggestions(words)
+                val bmpR = Bitmap.createBitmap(width, root.measuredHeight, Bitmap.Config.ARGB_8888)
+                root.draw(Canvas(bmpR))
+                File(out, "keyboard-$name-recording$suffix.png").outputStream().use { bmpR.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
+            strip.recording = false
 
             // A tap preview on L, then holding E (long-press popup).
             kv.numberRow = true

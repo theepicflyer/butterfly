@@ -1,0 +1,32 @@
+# Butterfly
+
+Two-thumb swipe keyboard (Android IME) for foldables, built for the Pixel 10 Pro Fold. Split layout when unfolded (halves at the screen edges, empty middle over the hinge), full layout when folded. User-facing docs are in `README.md`.
+
+## Workflow
+
+- Work on a branch and open a PR into `main`. Don't push to `main` directly.
+- CI (`.github/workflows/build.yml`) runs tests and builds the APK on every PR and push to `main`. The PR's APK is the `butterfly-apk` artifact.
+- A push to `main` publishes a GitHub release `v<versionName>` with the APK, but only if that tag doesn't exist yet. Bump `versionCode` and `versionName` in `app/build.gradle.kts` in each PR that should ship.
+- Keep `README.md` in sync with features and the settings list. Keep the CLAUDE.md files up to date (see below).
+- Nothing here can run on a real phone. When a change depends on device behavior (window insets, system bars, haptics), say it is untested on device.
+
+## Build and test
+
+```
+./gradlew testDebugUnitTest assembleRelease
+./gradlew :app:testDebugUnitTest --tests '*KeyboardViewTest*' --tests '*EditingTest*'   # fast UI/editing tests
+```
+
+- Needs JDK 17+ and Android SDK platform 36 (`local.properties` → `/opt/android-sdk` in the cloud environment).
+- Maven Central (`repo.maven.apache.org`) sometimes returns 429 in cloud sessions. The environment's setup script installs `~/.gradle/init.d/maven-mirror.gradle`, which tries Google's mirror first. If it's missing, pass an init script with `-I` that adds `https://maven-central.storage-download.googleapis.com/maven2` in `beforeSettings`.
+- Robolectric screenshot tests write PNGs to `app/build/screenshots/`. Look at them after UI changes. The README images in `docs/` are copies: `keyboard-unfolded.png`, `keyboard-folded.png`, `keyboard-popup.png` (from `keyboard-unfolded-popup.png`), `keyboard-incognito.png` (from `keyboard-unfolded-incognito.png`), `emoji-unfolded.png`.
+
+## Where things are
+
+Dev notes live in CLAUDE.md files next to the code. Read the one for the area you're changing, and update the nearest one when you learn something a future session would need (a gotcha, a decision, a measurement).
+
+- `app/src/main/java/io/github/theepicflyer/butterfly/ime/`: the keyboard service and its views. Notes: `ime/CLAUDE.md`.
+- `app/src/main/java/io/github/theepicflyer/butterfly/decoder/`: swipe and tap decoding. Notes: `decoder/CLAUDE.md`.
+- `app/src/main/java/io/github/theepicflyer/butterfly/SettingsActivity.kt`: settings screen (Compose, Material 3).
+- `app/src/test/`: Robolectric and decoder tests. Notes: `app/src/test/CLAUDE.md`.
+- `tools/`: dictionary and emoji asset generators. Notes: `tools/CLAUDE.md`.

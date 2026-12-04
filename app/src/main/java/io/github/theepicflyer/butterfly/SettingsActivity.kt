@@ -432,7 +432,8 @@ class SettingsActivity : ComponentActivity() {
                 prefs.recordSwipes,
             )
             Hint(
-                "Saves each swiped word: the path your thumbs drew, the suggestions shown, and whether you kept it, " +
+                "While it's on, a red dot shows on the left of the suggestion bar. " +
+                    "Saves each swiped word: the path your thumbs drew, the suggestions shown, and whether you kept it, " +
                     "picked another, or deleted it and wrote something else (that word too). Nothing else you type is " +
                     "saved. Password, incognito and no-learning fields are skipped. Butterfly has no internet access; " +
                     "the file only leaves the phone if you save and share it.",

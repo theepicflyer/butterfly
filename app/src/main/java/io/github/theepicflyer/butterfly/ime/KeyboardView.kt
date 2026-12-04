@@ -120,6 +120,15 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     val geometry: KeyGeometry? get() = model?.takeIf { it.hasLetters }?.geometry
     val isSplit: Boolean get() = model?.split == true
 
+    /** In split layouts, the empty middle between the halves (x from, x to); null otherwise. */
+    val centerGap: Pair<Float, Float>?
+        get() {
+            val m = model?.takeIf { it.split } ?: return null
+            val from = m.keys.filter { it.spec.half == 0 }.maxOfOrNull { it.right } ?: return null
+            val to = m.keys.filter { it.spec.half == 1 }.minOfOrNull { it.left } ?: return null
+            return from to to
+        }
+
     /** The placed key with this code, if shown (for tests). */
     fun keyFor(code: Int): PlacedKey? = model?.keys?.firstOrNull { it.code == code }
 

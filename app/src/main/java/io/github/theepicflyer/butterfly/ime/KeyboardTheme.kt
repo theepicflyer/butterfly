@@ -30,6 +30,8 @@ class KeyboardTheme(
     val trailLeft: Int,
     val trailRight: Int,
     val divider: Int,
+    /** The dot that shows swipes are being recorded. */
+    val recordDot: Int,
     /** Light background: the system draws its buttons below the keys in dark ink. */
     val isLight: Boolean,
 ) {
@@ -54,6 +56,7 @@ class KeyboardTheme(
                     trailLeft = c(android.R.color.system_accent1_300, 0xFF7FD8CF.toInt()),
                     trailRight = c(android.R.color.system_accent3_300, 0xFFD3A6F5.toInt()),
                     divider = c(android.R.color.system_neutral2_700, 0xFF46464F.toInt()),
+                    recordDot = 0xFFFF6E66.toInt(),
                     isLight = false,
                 )
             } else {
@@ -69,6 +72,7 @@ class KeyboardTheme(
                     trailLeft = c(android.R.color.system_accent1_500, 0xFF00897B.toInt()),
                     trailRight = c(android.R.color.system_accent3_500, 0xFF8E24AA.toInt()),
                     divider = c(android.R.color.system_neutral2_300, 0xFFAAAAB4.toInt()),
+                    recordDot = 0xFFD93025.toInt(),
                     isLight = true,
                 )
             }
@@ -90,6 +94,7 @@ class KeyboardTheme(
             trailLeft = 0xFF8AB4F8.toInt(),
             trailRight = 0xFFC58AF9.toInt(),
             divider = 0xFF3C4043.toInt(),
+            recordDot = 0xFFFF6E66.toInt(),
             isLight = false,
         )
     }
