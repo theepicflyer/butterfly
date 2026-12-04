@@ -19,7 +19,7 @@ class Prefs(context: Context) {
     val layoutMode: String get() = sp.getString(LAYOUT_MODE, "auto") ?: "auto"
     val splitWidth: Int get() = sp.getInt(SPLIT_WIDTH, 34)
     /** dp between each split half and the side of the screen. */
-    val splitEdge: Int get() = sp.getInt(SPLIT_EDGE, 12)
+    val splitEdge: Int get() = sp.getInt(SPLIT_EDGE, 20)
     val keyHeight: Int get() = sp.getInt(KEY_HEIGHT, 54)
     val graceMs: Int get() = sp.getInt(GRACE_MS, 90)
     /** 0 off, 1 light, 2 medium, 3 strong. Older versions stored an on/off switch. */
@@ -44,6 +44,8 @@ class Prefs(context: Context) {
     val emojiKey: Boolean get() = sp.getBoolean(EMOJI_KEY, false)
     /** Letters in one row; switched on the fly from the suggestion bar. */
     val oneRow: Boolean get() = sp.getBoolean(ONE_ROW, false)
+    /** Height of the one-row letter row, in percent of a regular row. */
+    val oneRowHeight: Int get() = sp.getInt(ONE_ROW_HEIGHT, (Layouts.ONE_ROW_HEIGHT * 100).toInt())
 
     companion object {
         const val NAME = "butterfly"
@@ -70,6 +72,7 @@ class Prefs(context: Context) {
         const val LONG_PRESS_MS = "long_press_ms"
         const val EMOJI_KEY = "emoji_key"
         const val ONE_ROW = "one_row"
+        const val ONE_ROW_HEIGHT = "one_row_height" // percent of a regular row
         const val RECENT_EMOJI = "recent_emoji"
         const val COLLECT_POS = "collect_pos" // next phrase on the collection screen
     }

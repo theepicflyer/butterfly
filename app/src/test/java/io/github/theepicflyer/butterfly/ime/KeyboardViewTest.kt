@@ -331,12 +331,17 @@ class KeyboardViewTest {
             val m = KeyboardModel.place(Page.LETTERS, true, 2076f, 140f, 0.34f, 8f, 0f, 0f, stagger = stagger)
             fun left(c: Char) = m.keys.single { it.code == c.code }.left
             val step = if (stagger) 0.5f else 0f
-            assertEquals(step, (left('a') - left('q')) / m.keyW, 1e-3f)
+            // The left A row steps a quarter key more than the right H row.
+            assertEquals(if (stagger) 0.75f else 0f, (left('a') - left('q')) / m.keyW, 1e-3f)
             assertEquals(step, (left('h') - left('y')) / m.keyW, 1e-3f)
             // A 1.5-wide shift when staggered, so Z is a whole key right of A.
             assertEquals(1f + step, (left('z') - left('q')) / m.keyW, 1e-3f)
             assertEquals(left('y'), left('b'), 1e-3f)
             assertTrue(m.keys.none { it.code == '\''.code })
+            // ?123 as wide as enter, both spaces the same width.
+            fun width(code: Int) = m.keys.filter { it.code == code }.map { (it.right - it.left) / m.keyW }
+            assertEquals(width(Codes.ENTER).single(), width(Codes.SYMBOLS).single(), 1e-3f)
+            for (w in width(Codes.SPACE)) assertEquals(2.5f, w, 1e-3f)
         }
     }
 
@@ -344,8 +349,8 @@ class KeyboardViewTest {
     fun splitHalvesKeepClearOfTheScreenEdges() {
         val kv = keyboard(2076, Recorder())
         val density = kv.resources.displayMetrics.density
-        assertEquals(12 * density, kv.keyFor('q'.code)!!.left, 0.5f)
-        assertEquals(2076 - 12 * density, kv.keyFor(Codes.ENTER)!!.right, 0.5f)
+        assertEquals(20 * density, kv.keyFor('q'.code)!!.left, 0.5f)
+        assertEquals(2076 - 20 * density, kv.keyFor(Codes.ENTER)!!.right, 0.5f)
         kv.splitEdgeDp = 0f
         kv.rebuild()
         kv.measure(View.MeasureSpec.makeMeasureSpec(2076, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
@@ -421,7 +426,7 @@ class KeyboardViewTest {
     }
 
     @Test
-    fun oneRowHasEveryLetterInOneRowAtAboutHalfTheHeight() {
+    fun oneRowHasEveryLetterInOneRowOnAShorterKeyboard() {
         for (width in listOf(2076, 1080)) {
             val kv = keyboard(width, Recorder())
             val tall = kv.measuredHeight
@@ -438,7 +443,10 @@ class KeyboardViewTest {
             for (code in listOf(Codes.SHIFT, Codes.DELETE, Codes.ENTER, Codes.SYMBOLS, Codes.SPACE, ','.code, '.'.code)) {
                 assertTrue("key $code", kv.keyFor(code) != null)
             }
-            assertTrue(kv.measuredHeight < tall * 0.65f)
+            assertTrue(kv.measuredHeight < tall * 0.75f)
+            // A little further from the screen edges than the other layouts.
+            val edge = (if (width == 2076) 20f else 3f) + Layouts.ONE_ROW_EDGE_DP
+            assertEquals(edge * kv.resources.displayMetrics.density, kv.keyFor('q'.code)!!.left, 0.5f)
             assertEquals(tall, kv.fullHeight(width)) // for the emoji panel
             assertTrue(kv.geometry!!.rowY != null)
             // Symbols keep their usual size.
@@ -447,6 +455,21 @@ class KeyboardViewTest {
             assertEquals(tall, kv.measuredHeight)
             assertTrue(!kv.isOneRow)
         }
+    }
+
+    @Test
+    fun oneRowLetterHeightIsAdjustable() {
+        val kv = keyboard(2076, Recorder())
+        kv.compact = true
+        kv.remeasure(2076)
+        val row = kv.keyFor(Codes.SPACE)!!.let { it.bottom - it.top }
+        fun letterH() = kv.keyFor('e'.code)!!.let { it.bottom - it.top }
+        assertEquals(row * Layouts.ONE_ROW_HEIGHT, letterH(), 0.5f)
+        val short = kv.measuredHeight
+        kv.oneRowHeight = 2f
+        kv.remeasure(2076)
+        assertEquals(row * 2f, letterH(), 0.5f)
+        assertEquals(short + row * (2f - Layouts.ONE_ROW_HEIGHT), kv.measuredHeight.toFloat(), 1f)
     }
 
     @Test

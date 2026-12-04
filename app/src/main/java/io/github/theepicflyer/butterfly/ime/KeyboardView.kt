@@ -67,7 +67,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     var halfFraction = 0.34f
 
     /** Space between each split half and the side of the screen. */
-    var splitEdgeDp = 12f
+    var splitEdgeDp = 20f
     var keyHeightDp = 54f
     val haptics = Haptics(context)
 
@@ -110,6 +110,10 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                 rebuild()
             }
         }
+
+    /** Height of the one-row letter row, in regular rows. */
+    var oneRowHeight = Layouts.ONE_ROW_HEIGHT
+        set(value) { if (field != value) { field = value; rebuild() } }
 
     /** Shown on the space bar, e.g. "Incognito" in private fields. */
     var spaceLabel: String? = null
@@ -198,6 +202,8 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         emojiKey = emojiKey,
         stagger = stagger,
         compact = compact,
+        oneRowHeight = oneRowHeight,
+        oneRowEdge = Layouts.ONE_ROW_EDGE_DP * density,
     )
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {

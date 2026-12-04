@@ -214,6 +214,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         kv.emojiKey = prefs.emojiKey
         kv.stagger = prefs.splitStagger
         kv.compact = prefs.oneRow
+        kv.oneRowHeight = prefs.oneRowHeight / 100f
         kv.rebuild()
         strip?.recording = recording
         strip?.compact = prefs.oneRow

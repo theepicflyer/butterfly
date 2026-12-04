@@ -349,10 +349,15 @@ class SettingsActivity : ComponentActivity() {
             )
             SwitchRow(
                 "One-row letters",
-                "All letters in one row, in QWERTY's columns (q a z, w s x, …): about half the height. " +
+                "All letters in one row, in QWERTY's columns (q a z, w s x, …): a shorter keyboard. " +
                     "The arrows at the right of the suggestion bar switch it on the fly.",
                 Prefs.ONE_ROW,
                 prefs.oneRow,
+            )
+            SliderRow(
+                "One-row letter height",
+                "Height of the one-row letters, compared with a regular row of keys.",
+                prefs.oneRowHeight, 100..250, 5, "%", Prefs.ONE_ROW_HEIGHT,
             )
             SliderRow("Width of each half", null, prefs.splitWidth, 25..45, 1, "%", Prefs.SPLIT_WIDTH)
             SliderRow(

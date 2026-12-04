@@ -56,8 +56,11 @@ object Layouts {
     const val ROW_LEFT = "qaz wsx edc rfv tg"
     const val ROW_RIGHT = "byhn ujm ik olp"
 
-    /** The one-row letter row is this much taller than a regular row. */
-    const val ONE_ROW_HEIGHT = 1.25f
+    /** The one-row letter row is this many times as tall as a regular row, by default ([Prefs.oneRowHeight]). */
+    const val ONE_ROW_HEIGHT = 1.65f
+
+    /** Extra space at the screen edges on the one-row letters page, in dp, on top of the usual. */
+    const val ONE_ROW_EDGE_DP = 10f
 
     /** The row a letter has on the full layout: 0 for q-p, 1 for a-l, 2 for z-m. */
     fun qwertyRow(c: Char): Int = when (c.lowercaseChar()) {
@@ -174,6 +177,8 @@ object Layouts {
 
     private fun buildSplit(page: Page, numberRow: Boolean, emojiKey: Boolean, stagger: Boolean): List<KeySpec> {
         val step = if (stagger) 0.5f else 0f
+        // The left A row steps a quarter key further than the right H row.
+        val leftStep = if (stagger) 0.75f else 0f
         val out = ArrayList<KeySpec>()
         val top = if (numberRow && page == Page.LETTERS) 1 else 0
         fun l(y: Int) = RowBuilder(0, (y + top).toFloat())
@@ -184,44 +189,51 @@ object Layouts {
         }
         val rows: List<RowBuilder> = when (page) {
             Page.LETTERS -> listOf(
-                // Staggered: each row right of the one above, as on a normal keyboard: A half a
-                // key, Z a whole key more behind a 1.5-wide shift (V ends under G).
+                // Staggered: each row right of the one above, as on a normal keyboard: A three
+                // quarters of a key, Z a whole key right of Q behind a 1.5-wide shift.
                 l(0).chars("q w e r t"),
-                l(1).skip(step).chars("a s d f g"),
+                l(1).skip(leftStep).chars("a s d f g"),
                 l(2).key("shift", Codes.SHIFT, 1f + step).chars("z x c v"),
-                // ?123 as wide as shift above it; space gives up the difference.
-                l(3).key("?123", Codes.SYMBOLS, 1f + step).key(",").apply {
-                    if (emojiKey) key("emoji", Codes.EMOJI).key("space", Codes.SPACE, 2f - step) else key("space", Codes.SPACE, 3f - step)
+                // ?123 as wide as enter, and the two spaces the same width.
+                l(3).key("?123", Codes.SYMBOLS, BOTTOM_SIDE).key(",").apply {
+                    if (emojiKey) key("emoji", Codes.EMOJI).key("space", Codes.SPACE, BOTTOM_SPACE - 1f) else key("space", Codes.SPACE, BOTTOM_SPACE)
                 },
                 r(0).chars("y u i o p"),
                 r(1).skip(step).chars("h j k l"),
                 r(2).chars("b n m").key("del", Codes.DELETE, 2f),
-                r(3).key("space", Codes.SPACE, 2f).key(".").key("enter", Codes.ENTER, 2f),
+                rightBottom(r(3)),
             )
             Page.SYMBOLS -> listOf(
                 l(0).chars("1 2 3 4 5"),
                 l(1).chars("@ # $ _ &"),
                 l(2).key("=\\<", Codes.SYMBOLS2).chars("* \" : ;"),
-                l(3).key("ABC", Codes.LETTERS).key(",").key("space", Codes.SPACE, 3f),
+                l(3).key("ABC", Codes.LETTERS, BOTTOM_SIDE).key(",").key("space", Codes.SPACE, BOTTOM_SPACE),
                 r(0).chars("6 7 8 9 0"),
                 r(1).chars("- + ( ) /"),
                 r(2).chars("! ? '").key("del", Codes.DELETE, 2f),
-                r(3).key("space", Codes.SPACE, 2f).key(".").key("enter", Codes.ENTER, 2f),
+                rightBottom(r(3)),
             )
             Page.SYMBOLS2 -> listOf(
                 l(0).chars("~ ` | • √"),
                 l(1).chars("π ÷ × ¶ ∆"),
                 l(2).key("?123", Codes.SYMBOLS).chars("£ € ¥ ^"),
-                l(3).key("ABC", Codes.LETTERS).key(",").key("space", Codes.SPACE, 3f),
+                l(3).key("ABC", Codes.LETTERS, BOTTOM_SIDE).key(",").key("space", Codes.SPACE, BOTTOM_SPACE),
                 r(0).chars("° = { } \\"),
                 r(1).chars("© ® ™ % ["),
                 r(2).chars("] < >").key("del", Codes.DELETE, 2f),
-                r(3).key("space", Codes.SPACE, 2f).key(".").key("enter", Codes.ENTER, 2f),
+                rightBottom(r(3)),
             )
         }
         rows.forEach { out.addAll(it.keys) }
         return out
     }
+
+    /** Split bottom rows: ?123 (or ABC) and enter this wide, each space [BOTTOM_SPACE]. */
+    private const val BOTTOM_SIDE = 1.5f
+    private const val BOTTOM_SPACE = SPLIT_UNITS - 1f - BOTTOM_SIDE
+
+    private fun rightBottom(r: RowBuilder) =
+        r.key("space", Codes.SPACE, BOTTOM_SPACE).key(".").key("enter", Codes.ENTER, BOTTOM_SIDE)
 
     private fun buildFull(page: Page, numberRow: Boolean, emojiKey: Boolean): List<KeySpec> {
         val top = if (numberRow && page == Page.LETTERS) 1 else 0
@@ -396,6 +408,8 @@ class KeyboardModel(
          * @param halfFraction width of each split half as a fraction of [width]
          * @param edgePad horizontal padding at the screen edges in px
          * @param topPad vertical padding above the first row in px
+         * @param oneRowHeight one-row letters page: the letter row's height in rows
+         * @param oneRowEdge one-row letters page: extra horizontal padding at the screen edges in px
          */
         fun place(
             page: Page,
@@ -410,6 +424,8 @@ class KeyboardModel(
             emojiKey: Boolean = false,
             stagger: Boolean = true,
             compact: Boolean = false,
+            oneRowHeight: Float = Layouts.ONE_ROW_HEIGHT,
+            oneRowEdge: Float = 0f,
         ): KeyboardModel {
             val specs = Layouts.build(page, split, numberRow, emojiKey, stagger, compact)
             // Every page is as tall as the letters page, except on the one-row layout: there the
@@ -417,8 +433,10 @@ class KeyboardModel(
             val rowsHigh =
                 if (compact && page != Page.LETTERS) Layouts.rows(page, false) else Layouts.rows(Page.LETTERS, numberRow, compact)
             val oneRow = compact && page == Page.LETTERS
-            // One-row letters page: the letter row is taller ([Layouts.ONE_ROW_HEIGHT]).
-            val firstH = letterRowH * Layouts.ONE_ROW_HEIGHT
+            // One-row letters page: the letter row is taller ([oneRowHeight] rows), and the keys
+            // keep [oneRowEdge] more from the screen edges.
+            val firstH = letterRowH * oneRowHeight
+            val pad = if (oneRow) edgePad + oneRowEdge else edgePad
             val totalH = if (oneRow) firstH + letterRowH else letterRowH * rowsHigh
             val keyH = if (oneRow) letterRowH else totalH / Layouts.rows(page, numberRow, compact)
             fun rowTop(y: Float) = topPad + if (oneRow && y >= 1f) firstH + (y - 1f) * keyH else y * keyH
@@ -428,16 +446,16 @@ class KeyboardModel(
             if (split) {
                 val halfW = width * halfFraction
                 keyW = halfW / Layouts.SPLIT_UNITS
-                val origin = floatArrayOf(edgePad, width - edgePad - halfW)
+                val origin = floatArrayOf(pad, width - pad - halfW)
                 for (s in specs) {
                     val l = origin[s.half] + s.x * keyW
                     val t = rowTop(s.y)
                     placed.add(PlacedKey(s, l, t, l + s.w * keyW, t + rowH(s.y)))
                 }
             } else {
-                keyW = (width - 2 * edgePad) / Layouts.FULL_UNITS
+                keyW = (width - 2 * pad) / Layouts.FULL_UNITS
                 for (s in specs) {
-                    val l = edgePad + s.x * keyW
+                    val l = pad + s.x * keyW
                     val t = rowTop(s.y)
                     placed.add(PlacedKey(s, l, t, l + s.w * keyW, t + rowH(s.y)))
                 }
