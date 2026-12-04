@@ -1,10 +1,10 @@
 """Draws the shift key icons (res/drawable/key_shift_off.xml, key_shift.xml, key_shift_lock.xml).
 
-Based on Material Symbols Rounded "shift" (weight 600, Apache 2.0) but with a longer arrowhead:
-HEAD_FRAC is the share of the arrow's height above the shoulders (Material's is about 0.58).
-The outlined (off) icon's hole is the arrow inset by T on the stem and wing bottoms and by TS on
-the slanted head edges, with rounded corners: Material's own hole had sharp inner corners that
-showed as white slivers.
+Each arrow is a polygon stroked with a round-joined line of width LINE, so the outlined (off)
+icon has the same line thickness on every edge, and the filled icons (the same stroke, also
+filled) have exactly the same silhouette. Shaped after Material Symbols Rounded "shift" but with
+a longer head: HEAD_FRAC is the share of the arrow's height above the shoulders (Material's is
+about 0.58; its outlined version also had uneven lines and sharp inner corners).
     python3 tools/build_shift_icons.py
 """
 import math
@@ -12,39 +12,25 @@ from pathlib import Path
 
 OUT = Path(__file__).resolve().parent.parent / "app/src/main/res/drawable"
 HEAD_FRAC = 0.64
-T = 106.0  # stem and wing-bottom line thickness (Material's)
-TS = 64.0  # slanted head edges
+LINE = 90.0  # line width, in the 960-unit viewport
+HALF_W = 360.0  # head half-width, outer edge
+STEM_HALF = 171.3  # stem half-width, outer edge (Material's)
+CX = 480.0
+
 
 def norm(x, y):
-    d = math.hypot(x, y); return x / d, y / d
+    d = math.hypot(x, y)
+    return x / d, y / d
 
-def rounded(pts, radii):
-    """Closed path through pts, each corner cut back by its radius and joined with a quadratic curve."""
-    n = len(pts); out = []
-    for i in range(n):
-        P, V, N = pts[i - 1], pts[i], pts[(i + 1) % n]; r = radii[i]
-        if r == 0:
-            out.append(("L", V)); continue
-        a = norm(P[0] - V[0], P[1] - V[1]); b = norm(N[0] - V[0], N[1] - V[1])
-        out.append(("L", (V[0] + a[0] * r, V[1] + a[1] * r)))
-        out.append(("Q", V, (V[0] + b[0] * r, V[1] + b[1] * r)))
-    s = ""
-    for k, item in enumerate(out):
-        if item[0] == "L":
-            s += ("M" if k == 0 else "L") + f"{item[1][0]:.1f},{item[1][1]:.1f}"
-        else:
-            s += f"Q{item[1][0]:.1f},{item[1][1]:.1f} {item[2][0]:.1f},{item[2][1]:.1f}"
-    return s + "Z"
 
-def inset(pts, ts):
-    """Offset edge i (pts[i] to pts[i+1]) of a clockwise (y down) polygon inward by ts[i] and intersect neighbours."""
-    n = len(pts); lines = []
+def inset(pts, t):
+    """Offsets every edge of a clockwise (y down) polygon inward by t and intersects neighbours."""
+    n = len(pts)
+    lines = []
     for i in range(n):
-        t = ts[i]
-        A, B = pts[i], pts[(i + 1) % n]
-        dx, dy = norm(B[0] - A[0], B[1] - A[1])
-        nx, ny = -dy, dx  # inward normal for clockwise order in y-down coords
-        lines.append(((A[0] + nx * t, A[1] + ny * t), (dx, dy)))
+        a, b = pts[i], pts[(i + 1) % n]
+        dx, dy = norm(b[0] - a[0], b[1] - a[1])
+        lines.append(((a[0] - dy * t, a[1] + dx * t), (dx, dy)))
     res = []
     for i in range(n):
         (p1, d1), (p2, d2) = lines[i - 1], lines[i]
@@ -53,27 +39,32 @@ def inset(pts, ts):
         res.append((p1[0] + d1[0] * u, p1[1] + d1[1] * u))
     return res
 
-def arrow(top, bottom, shoulder, half_w=330, stem_half=171.3, cx=480):
-    # clockwise in y-down: tip, right wing, right shoulder, bottom right, bottom left, left shoulder, left wing
-    return [(cx, top), (cx + half_w, shoulder), (cx + stem_half, shoulder), (cx + stem_half, bottom),
-            (cx - stem_half, bottom), (cx - stem_half, shoulder), (cx - half_w, shoulder)]
 
-def shapes(head_frac, top=150, bottom=805):
-    sh = top + (bottom - top) * head_frac
-    outer = arrow(top, bottom, sh)
-    o_r = [45, 50, 0, 50, 50, 0, 50]
-    hole = inset(outer, [TS, T, T, T, T, T, TS])
-    h_r = [28, 28, 20, 25, 25, 20, 28]
-    return rounded(outer, o_r), rounded(list(reversed(hole)), list(reversed(h_r))), hole
+def arrow(top, bottom, scale=1.0):
+    """Outer polygon, clockwise from the tip: right wing, right shoulder, stem, left shoulder, left wing."""
+    sh = top + (bottom - top) * HEAD_FRAC
+    hw, st = HALF_W * scale, STEM_HALF * scale
+    return [(CX, top), (CX + hw, sh), (CX + st, sh), (CX + st, bottom),
+            (CX - st, bottom), (CX - st, sh), (CX - hw, sh)]
 
-def lock(head_frac):
-    # arrow shrunk uniformly about the tip to make room for the bar
-    top, bottom = 150, 690
-    s = (bottom - top) / (805 - 150)
-    sh = top + (bottom - top) * head_frac
-    outer = arrow(top, bottom, sh, half_w=330 * s, stem_half=171.3 * s)
-    bar = rounded([(140, 800), (820, 800), (820, 906), (140, 906)], [53] * 4)
-    return rounded(outer, [45, 45, 0, 45, 45, 0, 45]) + bar
+
+def centerline(outer, line):
+    c = inset(outer, line / 2)
+    return "M" + "L".join(f"{x:.1f},{y:.1f}" for x, y in c) + "Z"
+
+
+def visual_top(outer, line):
+    """Top of the drawn shape: the round join at the tip sits below the polygon's sharp tip."""
+    c = inset(outer, line / 2)
+    return c[0][1] - line / 2
+
+
+def placed(top, bottom, scale=1.0):
+    """Shifts the arrow down so its drawn top lands at `top` instead of the polygon tip."""
+    outer = arrow(top, bottom, scale)
+    dy = top - visual_top(outer, LINE * scale)
+    return arrow(top + dy, bottom, scale)
+
 
 TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
 <!-- {what}. Generated by tools/build_shift_icons.py. -->
@@ -82,19 +73,31 @@ TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
     android:height="24dp"
     android:viewportWidth="960"
     android:viewportHeight="960">
-    <path android:fillColor="#FF000000"{fill} android:pathData="{d}" />
+{paths}
 </vector>
 """
 
 
+def stroked(d, line, filled):
+    fill = ' android:fillColor="#FF000000"' if filled else ""
+    return (f'    <path{fill} android:strokeColor="#FF000000" android:strokeWidth="{line:.1f}"\n'
+            f'        android:strokeLineJoin="round" android:pathData="{d}" />')
+
+
 def main() -> None:
-    outer, hole, _ = shapes(HEAD_FRAC)
-    for name, what, d, fill in [
-        ("key_shift_off", "Shift off: outlined arrow", outer + hole, ' android:fillType="evenOdd"'),
-        ("key_shift", "Shift for one letter: filled arrow", outer, ""),
-        ("key_shift_lock", "Caps lock: filled arrow over a bar", lock(HEAD_FRAC), ""),
-    ]:
-        (OUT / f"{name}.xml").write_text(TEMPLATE.format(what=what, d=d, fill=fill))
+    # Single arrow spans y 120..840 (centered); the caps-lock arrow is scaled down to sit above a bar.
+    full = placed(120, 840)
+    s = 0.8
+    lock = placed(110, 110 + 720 * s, s)
+    bar = '    <path android:fillColor="#FF000000" android:pathData="M185,800H775A45,45 0 0 1 775,890H185A45,45 0 0 1 185,800Z" />'
+    icons = [
+        ("key_shift_off", "Shift off: outlined arrow", stroked(centerline(full, LINE), LINE, False)),
+        ("key_shift", "Shift for one letter: filled arrow", stroked(centerline(full, LINE), LINE, True)),
+        ("key_shift_lock", "Caps lock: filled arrow over a bar",
+         stroked(centerline(lock, LINE * s), LINE * s, True) + "\n" + bar),
+    ]
+    for name, what, paths in icons:
+        (OUT / f"{name}.xml").write_text(TEMPLATE.format(what=what, paths=paths))
         print(name)
 
 
