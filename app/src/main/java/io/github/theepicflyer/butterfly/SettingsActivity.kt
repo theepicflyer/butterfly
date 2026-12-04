@@ -373,7 +373,7 @@ class SettingsActivity : ComponentActivity() {
             )
             SwitchRow("Long-press for symbols", "Show the symbol each letter types when held.", Prefs.SYMBOL_HINTS, prefs.symbolHints)
             SwitchRow("Popup on key press", "Show the letter above your finger.", Prefs.KEY_PREVIEW, prefs.keyPreview)
-            SliderRow("Long-press delay", null, prefs.longPressMs, 200..700, 25, " ms", Prefs.LONG_PRESS_MS)
+            SliderRow("Long-press delay", null, prefs.longPressMs, 100..700, 10, " ms", Prefs.LONG_PRESS_MS)
         }
     }
 
