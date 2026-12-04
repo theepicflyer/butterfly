@@ -25,6 +25,7 @@ Plain Android Views (no Compose here). Built in `ButterflyIME.onCreateInputView`
 - Private fields (`Privacy`: password variations, or `IME_FLAG_NO_PERSONALIZED_LEARNING`): no learning, no swipe recording, no emoji recents, private theme, icon in the strip, label on the space bar.
 - While swipe recording is on (and the field isn't private) the strip shows a red dot. It is not tappable (the reserved space is too narrow for a good target).
 - Typing a letter right after a word (cursor at its end, no letter after it) or backspacing into or onto a word makes that word the composing text again (`resumeWord`; its letters count as taps on key centers), so suggestions and autocorrect cover the whole word. A resumed word isn't autocorrected or learned again unless letters were added. Letters typed inside a word stay a separate piece and are never autocorrected. Backspace deletes a simple character before the cursor with `deleteSurroundingText` so the word before it can be read at once; a key event would be handled later. Emoji, combining marks and selections still go by `KEYCODE_DEL`.
+- Delete fires on release, or at 400 ms of holding (then repeats every 50 ms), not on press: firing on press meant sliding left to select words and back still deleted a character.
 - After a swipe the strip shows only the alternatives, none bold; the swiped word is already in the text (as in Gboard). Picking one swaps it in and the swiped word joins the alternatives. Tapped words still show the typed word and its correction, with the one space would keep in bold.
 
 ## Look

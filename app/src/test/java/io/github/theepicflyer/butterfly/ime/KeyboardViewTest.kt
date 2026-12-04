@@ -364,9 +364,30 @@ class KeyboardViewTest {
         touch.press(0, del.cx, del.cy, 1000)
         touch.slide(0, del.cx - keyW * 2.5f, del.cy, 1010, 1200)
         touch.release(0, 1210)
-        assertEquals(listOf(Codes.DELETE), rec.keys) // the press itself deletes one character
+        assertEquals(emptyList<Int>(), rec.keys) // sliding doesn't also delete a character
         assertEquals(listOf(1, 2), rec.deleteSelects)
         assertEquals(1, rec.deleteEnds)
+    }
+
+    @Test
+    fun deleteFiresOnReleaseNotPress() {
+        val rec = Recorder()
+        val kv = keyboard(2076, rec)
+        val touch = Touch(kv)
+        val del = kv.keyFor(Codes.DELETE)!!
+        val keyW = kv.keyFor('q'.code)!!.let { it.right - it.left }
+        touch.press(0, del.cx, del.cy, 1000)
+        assertEquals(emptyList<Int>(), rec.keys)
+        touch.release(0, 1050)
+        assertEquals(listOf(Codes.DELETE), rec.keys)
+        // Sliding left and back again, then lifting: nothing is deleted.
+        rec.keys.clear()
+        touch.press(0, del.cx, del.cy, 2000)
+        touch.slide(0, del.cx - keyW * 1.5f, del.cy, 2010, 2100)
+        touch.slide(0, del.cx, del.cy, 2110, 2200)
+        touch.release(0, 2210)
+        assertEquals(emptyList<Int>(), rec.keys)
+        assertEquals(listOf(1, 0), rec.deleteSelects)
     }
 
     @Test
