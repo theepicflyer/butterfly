@@ -10,12 +10,14 @@ When the phone is unfolded, the keyboard splits into two halves at the screen ed
 
 ## Install
 
-1. Download `app-release.apk` (from the latest **Build APK** run under the repo's Actions tab, or build it yourself) and open it on the phone. Allow installs from that app if Android asks.
+1. Download `butterfly-<version>.apk` from the latest release (**Releases** on the repo page) and open it on the phone. Allow installs from that app if Android asks. Builds of open pull requests are under the **Actions** tab (artifact `butterfly-apk`).
 2. Open **Butterfly** from the app drawer.
 3. Tap **Turn on Butterfly**, enable it, then come back and tap **Switch to Butterfly**.
 4. Try it in the test box on the same screen.
 
 Every build is signed with the same key (`keystore/debug.keystore`), so a newer APK installs over an older one.
+
+A release is published automatically when a change that bumps `versionName` in `app/build.gradle.kts` lands on `main`.
 
 ## How two-thumb swiping works
 
@@ -25,23 +27,26 @@ Every build is signed with the same key (`keystore/debug.keystore`), so a newer 
 - A thumb can rest on a key while the other works, which also types a repeated letter ("people": the left thumb holds E).
 - Taps still work for typing letter by letter, with autocorrect. Backspace right after an autocorrection undoes it.
 - Backspace right after a swipe deletes the whole word.
-- Tap a suggestion to swap the word. Long-press a suggestion to stop it from appearing.
+- Tap a suggestion to swap the word. Long-press a suggestion to stop it from appearing. When split, suggestions sit above the two halves, not over the middle where thumbs can't reach.
 - Hold a key for the symbol in its corner (digits on the top row, `@#$_&-+()` and `*"':;!?` below) and accented letters; slide to pick. Hold period for more punctuation, and symbol keys for their variants (½, €, ±, «…).
 - Slide left from backspace to select whole words; lift to delete them.
-- The ☺ key opens emoji (recently used first).
-- Slide along the space bar to move the cursor. Long-press space to switch keyboards. Long-press comma (or the gear in the suggestion bar) for settings.
+- Hold comma for emoji (recently used first). Turn on "Emoji key" in settings for a dedicated ☺ key instead; holding comma then opens settings.
+- Slide along the space bar to move the cursor. Long-press space to switch keyboards. The gear in the suggestion bar opens settings.
+- In password fields, and in fields an app marks as incognito (such as a browser's incognito tab), the keyboard turns dark gray and shows a lock or incognito icon. Nothing typed there is learned or recorded, and emoji used there are not added to recents.
+
+![Incognito field](docs/keyboard-incognito.png)
 
 Left half: `q w e r t / a s d f g / z x c v`. Right half: `y u i o p / h j k l / b n m`.
 
 ## Settings
 
-Number row, long-press symbol hints, popup on key press, long-press delay, auto-capitalization (follows each app's sentence-caps setting; also "i" → "I"), double-space period, split mode (auto when the screen is at least 600 dp wide, always, or never), width of each half, key height, how long both thumbs may be up mid-word, vibration strength (off, light, medium, strong) and a double tick when a swiped word is recognized, swipe trails, autocorrect, offensive-word filter, and word learning. Words you type twice that aren't in the dictionary are learned; names you capitalize twice stay capitalized.
+Number row, emoji key (off: hold comma for emoji), long-press symbol hints, popup on key press, long-press delay, auto-capitalization (follows each app's sentence-caps setting; also "i" → "I"), double-space period, split mode (auto when the screen is at least 600 dp wide, always, or never), width of each half, key height, how long both thumbs may be up mid-word, vibration strength (off, light, medium, strong) and a double tick when a swiped word is recognized, swipe trails, autocorrect, offensive-word filter, and word learning. Words you type twice that aren't in the dictionary are learned; names you capitalize twice stay capitalized.
 
 ## Privacy and swipe recording
 
 Butterfly has no internet permission. It stores only the learned-words file and, if you turn it on, a swipe recording.
 
-"Record swipes on this phone" (off by default) saves each swiped word to app storage that is excluded from backups: the stroke points, the key positions, the candidates shown, and the outcome (`kept`, `picked` another suggestion, or `deleted` plus the word written instead within 30 s). Nothing else typed is saved, and password, incognito and no-learning fields are never recorded. "Save recording…" exports it as JSON lines. To measure the decoder against a recording:
+"Record swipes on this phone" (off by default) shows a red dot on the left of the suggestion bar while it's on (tap it for settings), and saves each swiped word to app storage that is excluded from backups: the stroke points, the key positions, the candidates shown, and the outcome (`kept`, `picked` another suggestion, or `deleted` plus the word written instead within 30 s). Nothing else typed is saved, and password, incognito and no-learning fields are never recorded. "Save recording…" exports it as JSON lines. To measure the decoder against a recording:
 
 ```
 ./gradlew :app:testDebugUnitTest --tests '*ReplayTest*' -Dreplay=/path/to/butterfly-swipes.jsonl -i

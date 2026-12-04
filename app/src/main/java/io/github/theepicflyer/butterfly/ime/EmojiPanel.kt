@@ -34,6 +34,9 @@ class EmojiPanel(context: Context, private val listener: Listener, private val h
     var theme = KeyboardTheme.from(context)
         set(value) { field = value; invalidate() }
 
+    /** Off in password and incognito fields: emoji typed there aren't added to recents. */
+    var saveRecents = true
+
     private class Section(val name: String, val icon: String, val items: List<String>)
 
     private val density = resources.displayMetrics.density
@@ -104,6 +107,7 @@ class EmojiPanel(context: Context, private val listener: Listener, private val h
         prefs.sp.getString(Prefs.RECENT_EMOJI, "")!!.split(' ').filter { it.isNotEmpty() }
 
     private fun addRecent(e: String) {
+        if (!saveRecents) return
         val list = (listOf(e) + recents().filter { it != e }).take(32)
         prefs.sp.edit().putString(Prefs.RECENT_EMOJI, list.joinToString(" ")).apply()
     }
@@ -111,7 +115,8 @@ class EmojiPanel(context: Context, private val listener: Listener, private val h
     // ---- drawing ----
 
     override fun onDraw(canvas: Canvas) {
-        canvas.drawColor(theme.background)
+        fill.color = theme.background
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill) // not drawColor: the parent doesn't clip
         drawTabs(canvas)
         canvas.save()
         canvas.clipRect(0f, tabH, width.toFloat(), height - barH)

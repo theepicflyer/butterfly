@@ -1,8 +1,15 @@
 name: Build APK
 
+# Pull requests: test and build. Pushes to main also publish a GitHub release
+# for a new versionName (tag v<versionName>, APK attached).
 on:
   push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: write # to create releases
 
 jobs:
   build:
@@ -20,3 +27,18 @@ jobs:
         with:
           name: butterfly-apk
           path: app/build/outputs/apk/release/app-release.apk
+      - name: Publish release for a new version
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version=$(sed -nE 's/^ *versionName = "(.+)"/\1/p' app/build.gradle.kts)
+          tag="v$version"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "Release $tag already exists. Bump versionName in app/build.gradle.kts to publish a new one."
+            exit 0
+          fi
+          cp app/build/outputs/apk/release/app-release.apk "butterfly-$version.apk"
+          gh release create "$tag" "butterfly-$version.apk" --target "$GITHUB_SHA" \
+            --title "Butterfly $version" --generate-notes

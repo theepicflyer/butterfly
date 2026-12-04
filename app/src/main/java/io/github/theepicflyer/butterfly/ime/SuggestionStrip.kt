@@ -15,7 +15,10 @@ import kotlin.math.roundToInt
 
 /**
  * Word suggestions above the keys. The best word sits in the middle slot, the rest alternate
- * outwards. With nothing to show, a gear on the right opens settings.
+ * outwards. In split layouts nothing goes over the empty middle (see [gap]): the best word sits
+ * next to it on the left, the second next to it on the right. With nothing to show, a gear on the right opens settings. In password and
+ * incognito fields an icon on the left says so, and while swipes are being recorded a red dot
+ * does (each with a label when there are no suggestions). Tapping the red dot opens settings.
  */
 @SuppressLint("ViewConstructor")
 class SuggestionStrip(context: Context, private val listener: Listener) : View(context) {
@@ -29,12 +32,29 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
     var theme = KeyboardTheme.from(context)
         set(value) { field = value; invalidate() }
 
+    var privacy = Privacy.NONE
+        set(value) { if (field != value) { field = value; layoutSlots(); invalidate() } }
+
+    /** Swipes in this field are being recorded (the setting is on and the field isn't private). */
+    var recording = false
+        set(value) { if (field != value) { field = value; layoutSlots(); invalidate() } }
+
+    /** In split layouts, the empty middle between the halves (x from, x to), which thumbs can't reach. */
+    var gap: Pair<Float, Float>? = null
+        set(value) { if (field != value) { field = value; layoutSlots(); invalidate() } }
+
     private val density = resources.displayMetrics.density
     private var words: List<String> = emptyList()
+    // Slot i spans slotL[i]..slotR[i] and shows slots[i]; bestSlot is drawn bold.
     private var slots: Array<String?> = emptyArray()
+    private var slotL = FloatArray(0)
+    private var slotR = FloatArray(0)
+    private var bestSlot = -1
     private val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val divider = Paint()
     private val fill = Paint()
+    private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val labelPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.LEFT }
     private val handler = Handler(Looper.getMainLooper())
     private var pressedSlot = -1
     private var longFired = false
@@ -48,20 +68,58 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
 
     private fun slotCount(): Int = if (width / density >= 600f) 5 else 3
 
-    private fun layoutSlots() {
-        val n = slotCount()
-        val arr = arrayOfNulls<String>(n)
-        val mid = n / 2
-        // order of slots to fill: middle, left of middle, right of middle, ...
-        val order = ArrayList<Int>()
-        order.add(mid)
-        for (d in 1..mid) {
-            order.add(mid - d)
-            order.add(mid + d)
+    /** What the icon on the left shows, if anything. */
+    private val indicator: String?
+        get() = when {
+            privacy != Privacy.NONE -> privacy.label
+            recording -> "Recording swipes"
+            else -> null
         }
-        for ((i, w) in words.take(n).withIndex()) arr[order[i]] = w
+
+    /** Width kept free on the left for the privacy icon or recording dot. */
+    private fun iconW(): Float = if (indicator != null) height * 1.1f else 0f
+
+    private fun layoutSlots() {
+        val left = iconW()
+        val right = width.toFloat()
+        val g = gap
+        val bounds = ArrayList<Pair<Float, Float>>()
+        val order: List<Int> // slot indices, best word first
+        if (g != null && g.first > left && g.second < right) {
+            // Over each half: two slots if there is room, else one.
+            val perSide = if (minOf(g.first - left, right - g.second) / density >= 180f) 2 else 1
+            for ((a, b) in listOf(left to g.first, g.second to right)) {
+                val w = (b - a) / perSide
+                for (i in 0 until perSide) bounds.add(a + i * w to a + (i + 1) * w)
+            }
+            order = if (perSide == 2) listOf(1, 2, 0, 3) else listOf(0, 1)
+        } else {
+            val n = slotCount()
+            val w = (right - left) / n
+            for (i in 0 until n) bounds.add(left + i * w to left + (i + 1) * w)
+            // middle, left of middle, right of middle, ...
+            val mid = n / 2
+            order = buildList {
+                add(mid)
+                for (d in 1..mid) { add(mid - d); add(mid + d) }
+            }
+        }
+        slotL = FloatArray(bounds.size) { bounds[it].first }
+        slotR = FloatArray(bounds.size) { bounds[it].second }
+        val arr = arrayOfNulls<String>(bounds.size)
+        for ((i, w) in words.take(bounds.size).withIndex()) arr[order[i]] = w
         slots = arr
+        bestSlot = order[0]
     }
+
+    private fun slotAt(x: Float): Int {
+        for (i in slots.indices) if (x >= slotL[i] && x < slotR[i]) return i
+        return -1
+    }
+
+    /** For tests: the words shown, each with its slot's x range. */
+    internal fun shownSlots(): List<Triple<String, Float, Float>> =
+        slots.indices.mapNotNull { i -> slots[i]?.let { Triple(it, slotL[i], slotR[i]) } }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         layoutSlots()
@@ -72,32 +130,50 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
     }
 
     override fun onDraw(canvas: Canvas) {
-        canvas.drawColor(theme.background)
+        fill.color = theme.background
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill) // not drawColor: the parent doesn't clip
         val h = height.toFloat()
+        val left = iconW()
+        if (privacy != Privacy.NONE) {
+            PrivacyIcon.draw(canvas, privacy, left / 2, h / 2, h * 0.5f, theme.textDim, iconPaint)
+        } else if (recording) {
+            if (pressedSlot == SETTINGS_DOT) {
+                fill.color = theme.keyPressed
+                canvas.drawCircle(left / 2, h / 2, h * 0.36f, fill)
+            }
+            iconPaint.style = Paint.Style.FILL
+            iconPaint.color = theme.recordDot
+            canvas.drawCircle(left / 2, h / 2, h * 0.14f, iconPaint)
+        }
         if (words.isEmpty()) {
+            indicator?.let {
+                labelPaint.color = theme.textDim
+                labelPaint.textSize = h * 0.34f
+                canvas.drawText(it, left, h / 2 - (labelPaint.descent() + labelPaint.ascent()) / 2, labelPaint)
+            }
             paint.color = theme.textDim
             paint.textSize = h * 0.45f
             paint.typeface = Typeface.DEFAULT
             canvas.drawText("⚙", width - h * 0.6f, h / 2 - (paint.descent() + paint.ascent()) / 2, paint)
             return
         }
-        val n = slots.size
-        val slotW = width.toFloat() / n
         divider.color = theme.divider
         divider.strokeWidth = density
-        for (i in 0 until n) {
+        for (i in slots.indices) {
             val w = slots[i] ?: continue
-            val best = i == n / 2
+            val best = i == bestSlot
+            val x = slotL[i]
+            val slotW = slotR[i] - slotL[i]
             if (i == pressedSlot) {
                 fill.color = theme.keyPressed
-                canvas.drawRect(i * slotW, 0f, (i + 1) * slotW, h, fill)
+                canvas.drawRect(x, 0f, x + slotW, h, fill)
             }
             paint.color = theme.text
             paint.textSize = h * 0.40f
             paint.typeface = if (best) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
             val text = TextUtils.ellipsize(w, paint, slotW - 12 * density, TextUtils.TruncateAt.END).toString()
-            canvas.drawText(text, (i + 0.5f) * slotW, h / 2 - (paint.descent() + paint.ascent()) / 2, paint)
-            if (i > 0) canvas.drawLine(i * slotW, h * 0.25f, i * slotW, h * 0.75f, divider)
+            canvas.drawText(text, x + slotW / 2, h / 2 - (paint.descent() + paint.ascent()) / 2, paint)
+            if (i > 0 && slotR[i - 1] == x) canvas.drawLine(x, h * 0.25f, x, h * 0.75f, divider)
         }
     }
 
@@ -114,11 +190,13 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 longFired = false
-                if (words.isEmpty()) {
+                if (recording && privacy == Privacy.NONE && e.x < iconW()) {
+                    pressedSlot = SETTINGS_DOT
+                } else if (words.isEmpty()) {
                     pressedSlot = if (e.x > width - height * 1.4f) SETTINGS else -1
                 } else {
-                    pressedSlot = (e.x / (width.toFloat() / slots.size)).toInt().coerceIn(0, slots.size - 1)
-                    handler.postDelayed(longPress, 500)
+                    pressedSlot = slotAt(e.x) // -1 over the icon or the gap
+                    if (pressedSlot >= 0) handler.postDelayed(longPress, 500)
                 }
                 invalidate()
             }
@@ -127,7 +205,7 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
                 val slot = pressedSlot
                 pressedSlot = -1
                 if (!longFired) {
-                    if (slot == SETTINGS) listener.onOpenSettings()
+                    if (slot == SETTINGS || slot == SETTINGS_DOT) listener.onOpenSettings()
                     else slots.getOrNull(slot)?.let { listener.onSuggestionPicked(it) }
                 }
                 invalidate()
@@ -144,5 +222,6 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
     companion object {
         const val HEIGHT_DP = 44
         private const val SETTINGS = -2
+        private const val SETTINGS_DOT = -3
     }
 }

@@ -42,7 +42,8 @@ class KeyboardViewTest {
             this.geometry = geometry
         }
         override fun onKey(code: Int) { keys.add(code) }
-        override fun onKeyLongPress(code: Int) {}
+        val longPresses = ArrayList<Int>()
+        override fun onKeyLongPress(code: Int) { longPresses.add(code) }
         override fun onCursorMove(steps: Int) {}
         val texts = ArrayList<String>()
         val deleteSelects = ArrayList<Int>()
@@ -110,6 +111,60 @@ class KeyboardViewTest {
     private fun KeyboardView.center(c: Char): Pair<Float, Float> {
         val k = keyFor(c.code)!!
         return k.cx to k.cy
+    }
+
+    @Test
+    fun holdingCommaIsTheDefaultWayToEmoji() {
+        for (width in listOf(2076, 1080)) {
+            val rec = Recorder()
+            val kv = keyboard(width, rec)
+            assertEquals(null, kv.keyFor(Codes.EMOJI))
+            val comma = kv.keyFor(','.code)!!
+            assertEquals(Layouts.EMOJI_HINT, comma.spec.hint)
+            val touch = Touch(kv)
+            touch.press(0, comma.cx, comma.cy, 1000)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(kv.longPressMs + 50))
+            touch.release(0, 1000 + kv.longPressMs + 60)
+            assertEquals(listOf(','.code), rec.longPresses)
+            assertEquals(emptyList<Int>(), rec.keys) // no comma typed
+
+            // A short tap still types a comma.
+            touch.press(0, comma.cx, comma.cy, 3000)
+            touch.release(0, 3080)
+            assertEquals(listOf(','.code), rec.keys)
+
+            // With the emoji key turned on, it is back and the comma loses its hint.
+            kv.emojiKey = true
+            kv.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
+            kv.layout(0, 0, width, kv.measuredHeight)
+            assertTrue(kv.keyFor(Codes.EMOJI) != null)
+            assertEquals(null, kv.keyFor(','.code)!!.spec.hint)
+        }
+    }
+
+    @Test
+    fun keysDoNotPaintOverTheSuggestionStrip() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val strip = SuggestionStrip(ctx, object : SuggestionStrip.Listener {
+            override fun onSuggestionPicked(word: String) {}
+            override fun onSuggestionLongPress(word: String) {}
+            override fun onOpenSettings() {}
+        })
+        val kv = KeyboardView(ctx, Recorder())
+        val root = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false // as in the keyboard service, so popups can reach over the strip
+            addView(strip)
+            addView(kv)
+        }
+        root.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
+        root.layout(0, 0, 1080, root.measuredHeight)
+        strip.setSuggestions(listOf("there", "three", "these"))
+        val bmp = Bitmap.createBitmap(1080, root.measuredHeight, Bitmap.Config.ARGB_8888)
+        root.draw(Canvas(bmp))
+        var text = 0
+        for (y in 0 until strip.height) for (x in 0 until 1080) if (bmp.getPixel(x, y) != strip.theme.background) text++
+        assertTrue("suggestions should be visible", text > 500)
     }
 
     @Test
@@ -293,12 +348,14 @@ class KeyboardViewTest {
             val kv = KeyboardView(ctx, rec)
             val root = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
+                clipChildren = false // as in the keyboard service
                 addView(strip)
                 addView(kv)
             }
             root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
             root.layout(0, 0, width, root.measuredHeight)
-            strip.setSuggestions(listOf("there", "three", "these"))
+            strip.gap = kv.centerGap
+            strip.setSuggestions(listOf("there", "three", "these", "theme"))
             // A two-thumb swipe in progress: left thumb T -> E -> R -> E, right thumb resting on H.
             val touch = Touch(kv)
             val c = { ch: Char -> kv.keyFor(ch.code)!!.let { it.cx to it.cy } }
@@ -314,8 +371,38 @@ class KeyboardViewTest {
             touch.release(1, 1500)
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
 
+            // Incognito and password fields.
+            for (privacy in listOf(Privacy.INCOGNITO, Privacy.PASSWORD)) {
+                val t = KeyboardTheme.from(ctx, privacy)
+                kv.theme = t
+                strip.theme = t
+                strip.privacy = privacy
+                kv.spaceLabel = privacy.label.lowercase()
+                strip.setSuggestions(if (privacy == Privacy.INCOGNITO) listOf("there", "three", "these") else emptyList())
+                val bmpP = Bitmap.createBitmap(width, root.measuredHeight, Bitmap.Config.ARGB_8888)
+                root.draw(Canvas(bmpP))
+                File(out, "keyboard-$name-${privacy.name.lowercase()}.png").outputStream().use { bmpP.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                strip.setSuggestions(emptyList())
+                val bmpE = Bitmap.createBitmap(width, root.measuredHeight, Bitmap.Config.ARGB_8888)
+                root.draw(Canvas(bmpE))
+                File(out, "keyboard-$name-${privacy.name.lowercase()}-idle.png").outputStream().use { bmpE.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
+            kv.theme = KeyboardTheme.from(ctx)
+            strip.theme = kv.theme
+            strip.privacy = Privacy.NONE
+            kv.spaceLabel = null
+
+            // Swipe recording on.
+            strip.recording = true
+            for ((suffix, words) in listOf("" to listOf("there", "three", "these"), "-idle" to emptyList())) {
+                strip.setSuggestions(words)
+                val bmpR = Bitmap.createBitmap(width, root.measuredHeight, Bitmap.Config.ARGB_8888)
+                root.draw(Canvas(bmpR))
+                File(out, "keyboard-$name-recording$suffix.png").outputStream().use { bmpR.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
+            strip.recording = false
+
             // A tap preview on L, then holding E (long-press popup).
-            root.clipChildren = false
             kv.numberRow = true
             root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
             root.layout(0, 0, width, root.measuredHeight)

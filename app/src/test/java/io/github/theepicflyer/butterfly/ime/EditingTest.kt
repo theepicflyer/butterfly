@@ -39,6 +39,7 @@ class EditingTest {
     private lateinit var ime: TestIME
     private lateinit var edit: EditText
     private lateinit var keyboard: KeyboardView
+    private lateinit var root: LinearLayout
     private lateinit var geo: KeyGeometry
     private var clock = 10_000L
     private var seed = 1L
@@ -57,7 +58,7 @@ class EditingTest {
         ime.ic = edit.onCreateInputConnection(info)
         info.inputType = edit.inputType
         ime.info = info
-        val root = ime.onCreateInputView() as LinearLayout
+        root = ime.onCreateInputView() as LinearLayout
         root.measure(View.MeasureSpec.makeMeasureSpec(2076, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
         root.layout(0, 0, 2076, root.measuredHeight)
         keyboard = (0 until root.childCount).map { root.getChildAt(it) }.filterIsInstance<KeyboardView>().single()
@@ -151,6 +152,87 @@ class EditingTest {
         ime.onDeleteSelect(2)
         ime.onDeleteSelectEnd()
         assertEquals("Hello ", text)
+    }
+
+    private inline fun <reified T : View> child(): T =
+        (0 until root.childCount).map { root.getChildAt(it) }.filterIsInstance<T>().single()
+
+    @Test
+    fun holdingCommaOpensEmojiUnlessThereIsAnEmojiKey() {
+        ime.onKeyLongPress(','.code)
+        assertEquals(View.VISIBLE, child<EmojiPanel>().visibility)
+        assertEquals(View.GONE, keyboard.visibility)
+        ime.onEmojiKey(Codes.LETTERS)
+        assertEquals(View.VISIBLE, keyboard.visibility)
+
+        ime.getSharedPreferences(Prefs.NAME, 0).edit().putBoolean(Prefs.EMOJI_KEY, true).commit()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(keyboard.emojiKey)
+        ime.onKeyLongPress(','.code) // opens settings instead
+        assertEquals(View.GONE, child<EmojiPanel>().visibility)
+        ime.getSharedPreferences(Prefs.NAME, 0).edit().putBoolean(Prefs.EMOJI_KEY, false).commit()
+    }
+
+    @Test
+    fun splitSuggestionsStayOffTheMiddle() {
+        val strip = child<SuggestionStrip>()
+        val gap = strip.gap!!
+        assertEquals(keyboard.centerGap, gap)
+        swipe("hello")
+        val shown = strip.shownSlots()
+        assertEquals(4, shown.size)
+        for ((_, from, to) in shown) assertTrue(to <= gap.first || from >= gap.second)
+        // The current word sits right next to the gap on the left.
+        assertEquals("Hello", shown.single { it.third == gap.first }.first)
+    }
+
+    @Test
+    fun recordingShowsADotExceptInPrivateFields() {
+        val strip = child<SuggestionStrip>()
+        val sp = ime.getSharedPreferences(Prefs.NAME, 0)
+        assertFalse(strip.recording)
+        sp.edit().putBoolean(Prefs.RECORD_SWIPES, true).commit()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(strip.recording)
+
+        val info = EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
+        ime.onStartInputView(info, false)
+        assertFalse(strip.recording) // nothing is recorded here
+        info.inputType = InputType.TYPE_CLASS_TEXT
+        info.imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        ime.onStartInputView(info, false)
+        assertFalse(strip.recording)
+        info.imeOptions = 0
+        ime.onStartInputView(info, false)
+        assertTrue(strip.recording)
+
+        sp.edit().putBoolean(Prefs.RECORD_SWIPES, false).commit()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(strip.recording)
+    }
+
+    @Test
+    fun passwordAndIncognitoFieldsLookDifferent() {
+        val strip = child<SuggestionStrip>()
+        assertEquals(Privacy.NONE, strip.privacy)
+        assertEquals(null, keyboard.spaceLabel)
+
+        val info = EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
+        ime.onStartInputView(info, false)
+        assertEquals(Privacy.PASSWORD, strip.privacy)
+        assertEquals("password", keyboard.spaceLabel)
+        assertFalse(keyboard.theme.isLight)
+
+        info.inputType = InputType.TYPE_CLASS_TEXT
+        info.imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        ime.onStartInputView(info, false)
+        assertEquals(Privacy.INCOGNITO, strip.privacy)
+        assertEquals("incognito", keyboard.spaceLabel)
+
+        info.imeOptions = 0
+        ime.onStartInputView(info, false)
+        assertEquals(Privacy.NONE, strip.privacy)
+        assertEquals(null, keyboard.spaceLabel)
     }
 
     @Test
