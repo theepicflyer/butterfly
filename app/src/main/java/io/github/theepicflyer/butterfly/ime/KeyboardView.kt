@@ -3,9 +3,11 @@ package io.github.theepicflyer.butterfly.ime
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.Shader
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -551,17 +553,12 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         for (p in pointers.values) {
             if (p.isLetter && !p.longFired) m.keyAt(p.lastX, p.lastY)?.let { if (!p.slid) pressed.add(it) } else pressed.add(p.key)
         }
-        // One-row letters sit on shared caps, one per QWERTY column, drawn first.
-        keyPaint.color = theme.key
-        for (cap in m.caps) {
-            rect.set(cap.left + gap, cap.top + gap, cap.right - gap, cap.bottom - gap)
-            canvas.drawRoundRect(rect, radius, radius, keyPaint)
-        }
+        if (m.oneRow) drawRowBackdrop(canvas, m)
         for (k in m.keys) {
             val code = k.code
-            val cap = m.capOf(k)
-            if (cap != null) {
-                drawRowLetter(canvas, m, k, cap, k in pressed, upper)
+            val strip = m.stripOf(k)
+            if (strip != null) {
+                drawRowLetter(canvas, m, k, strip, k in pressed, upper)
                 continue
             }
             val isFn = code == Codes.SHIFT || code == Codes.DELETE || code == Codes.SYMBOLS ||
@@ -634,19 +631,55 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         popup?.let { drawPopup(canvas, it, m) }
     }
 
-    /** A letter on a one-row cap: the pressed one gets its own highlight within the cap. */
-    private fun drawRowLetter(canvas: Canvas, m: KeyboardModel, k: PlacedKey, cap: PlacedKey, pressed: Boolean, upper: Boolean) {
+    private val shadePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    /**
+     * One-row letters sit on the keyboard's background, no key caps. Each letter group (q a z,
+     * w s x, ...) gets a faint wash of the accent color and a grey divider from the next, and
+     * thin rules above and below set the row apart from the suggestions and the keys.
+     */
+    private fun drawRowBackdrop(canvas: Canvas, m: KeyboardModel) {
         val gap = 3 * density
-        val top = cap.top + gap
-        val bottom = cap.bottom - gap
+        linePaint.color = theme.divider
+        linePaint.strokeWidth = density
+        for (col in m.columns) {
+            val top = col.top + gap
+            val bottom = col.bottom - gap
+            // Accent at the group's left edge, fading out to its right: groups read apart
+            // without boxing the letters in.
+            val clear = theme.accent and 0xFFFFFF
+            val tint = clear or (0x2A shl 24)
+            shadePaint.shader = LinearGradient(col.left, 0f, col.right, 0f, tint, clear, Shader.TileMode.CLAMP)
+            canvas.drawRect(col.left, top, col.right, bottom, shadePaint)
+        }
+        shadePaint.shader = null
+        for (strip in m.strips) {
+            canvas.drawLine(strip.left + gap, strip.top + gap, strip.right - gap, strip.top + gap, linePaint)
+            canvas.drawLine(strip.left + gap, strip.bottom - gap, strip.right - gap, strip.bottom - gap, linePaint)
+        }
+        for (i in 1 until m.columns.size) {
+            val a = m.columns[i - 1]
+            val b = m.columns[i]
+            if (a.spec.half != b.spec.half) continue
+            val h = b.bottom - b.top
+            canvas.drawLine(b.left, b.top + h * 0.2f, b.left, b.bottom - h * 0.2f, linePaint)
+        }
+    }
+
+    /** A one-row letter, drawn on the background; the pressed one gets a highlight. */
+    private fun drawRowLetter(canvas: Canvas, m: KeyboardModel, k: PlacedKey, strip: PlacedKey, pressed: Boolean, upper: Boolean) {
+        val gap = 3 * density
+        val top = strip.top + gap
+        val bottom = strip.bottom - gap
         if (pressed) {
+            val inset = 1.5f * density
             keyPaint.color = theme.keyPressed
-            rect.set(maxOf(k.left, cap.left + gap), top, minOf(k.right, cap.right - gap), bottom)
-            canvas.drawRoundRect(rect, 8 * density, 8 * density, keyPaint)
+            rect.set(maxOf(k.left + inset, strip.left + gap), top, minOf(k.right - inset, strip.right - gap), bottom)
+            canvas.drawRoundRect(rect, 6 * density, 6 * density, keyPaint)
         }
         val slotW = k.right - k.left
         val label = if (upper) k.spec.label.uppercase() else k.spec.label
-        // As large as on the other layouts, unless the letters would touch.
         textPaint.textSize = minOf(m.keyH * 0.40f, slotW * if (upper) 0.75f else 0.85f)
         textPaint.typeface = keyFont
         textPaint.color = theme.text

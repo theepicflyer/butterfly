@@ -30,8 +30,8 @@ class KeySpec(val label: String, val code: Int, val half: Int, val x: Float, val
     var popup: List<String> = emptyList()
 
     /**
-     * On the one-row layout, letters of one QWERTY column (q a z, w s x, ...) share a group and
-     * are drawn on one key cap; -1 elsewhere.
+     * On the one-row layout, letters of one QWERTY column (q a z, w s x, ...) share a group: a
+     * swipe is felt once per group ([KeyboardModel.feelKeyAt]). -1 elsewhere.
      */
     var group: Int = -1
 }
@@ -49,11 +49,15 @@ object Layouts {
     /**
      * Letters of the one-row layout, as QWERTY's typing columns (q-a-z, w-s-x, ...) left to
      * right: each column's top-row letter first. Split, the row is cut between g and b, so each
-     * half has the same letters as on the split layout. P joins O-L so no cap is one letter wide.
+     * half has the same letters as on the split layout. Spaces separate the groups that a swipe
+     * is felt by ([KeySpec.group]); P, alone in its column, joins O-L.
      */
     const val ROW_FULL = "qaz wsx edc rfv tgb yhn ujm ik olp"
     const val ROW_LEFT = "qaz wsx edc rfv tg"
     const val ROW_RIGHT = "byhn ujm ik olp"
+
+    /** The one-row letter row is this much taller than a regular row. */
+    const val ONE_ROW_HEIGHT = 1.25f
 
     private class RowBuilder(val half: Int, val y: Float) {
         val keys = ArrayList<KeySpec>()
@@ -312,14 +316,18 @@ class KeyboardModel(
     val compact: Boolean = false,
 ) {
     /**
-     * One-row letters page: one cap per letter group ([KeySpec.group]), spanning its letters,
-     * indexed by group. Empty on other layouts.
+     * One-row letters page: the area of each letter group ([KeySpec.group]), indexed by group.
+     * Empty on other layouts.
      */
-    val caps: List<PlacedKey> = run {
-        val byGroup = keys.filter { it.spec.group >= 0 }.groupBy { it.spec.group }
-        if (byGroup.isEmpty()) return@run emptyList()
-        List(byGroup.keys.max() + 1) { g ->
-            val ks = byGroup.getValue(g)
+    val columns: List<PlacedKey> = spans(keys.filter { it.spec.group >= 0 }.groupBy { it.spec.group })
+
+    /** One-row letters page: the strip each half's letters are drawn on, indexed by half. */
+    val strips: List<PlacedKey> = spans(keys.filter { it.spec.group >= 0 }.groupBy { it.spec.half })
+
+    private fun spans(by: Map<Int, List<PlacedKey>>): List<PlacedKey> {
+        if (by.isEmpty()) return emptyList()
+        return List(by.keys.max() + 1) { i ->
+            val ks = by.getValue(i)
             val first = ks.first().spec
             PlacedKey(
                 KeySpec("", 0, first.half, first.x, first.y), ks.minOf { it.left }, ks.minOf { it.top },
@@ -329,16 +337,16 @@ class KeyboardModel(
     }
 
     /** True when the letters are in one row (the one-row layout on its letters page). */
-    val oneRow: Boolean get() = caps.isNotEmpty()
+    val oneRow: Boolean get() = strips.isNotEmpty()
 
-    /** The cap a one-row letter is drawn on, or null. */
-    fun capOf(key: PlacedKey): PlacedKey? = caps.getOrNull(key.spec.group)
+    /** The strip a one-row letter is drawn on, or null. */
+    fun stripOf(key: PlacedKey): PlacedKey? = if (key.spec.group >= 0) strips.getOrNull(key.spec.half) else null
 
     /**
      * What a moving finger feels as one key ([SwipeFeel]): the key under it, or on the one-row
-     * layout its letter's cap, so a swipe ticks about as often as on the other layouts.
+     * layout its letter's column, so a swipe ticks about as often as on the other layouts.
      */
-    fun feelKeyAt(x: Float, y: Float): PlacedKey? = keyAt(x, y)?.let { capOf(it) ?: it }
+    fun feelKeyAt(x: Float, y: Float): PlacedKey? = keyAt(x, y)?.let { columns.getOrNull(it.spec.group) ?: it }
 
     /** Letter key centers in key units, for the decoders. */
     val geometry: KeyGeometry by lazy {
@@ -399,8 +407,13 @@ class KeyboardModel(
             // symbol pages keep their usual size (one-row symbols would be too small to hit).
             val rowsHigh =
                 if (compact && page != Page.LETTERS) Layouts.rows(page, false) else Layouts.rows(Page.LETTERS, numberRow, compact)
-            val totalH = letterRowH * rowsHigh
-            val keyH = totalH / Layouts.rows(page, numberRow, compact)
+            val oneRow = compact && page == Page.LETTERS
+            // One-row letters page: the letter row is taller ([Layouts.ONE_ROW_HEIGHT]).
+            val firstH = letterRowH * Layouts.ONE_ROW_HEIGHT
+            val totalH = if (oneRow) firstH + letterRowH else letterRowH * rowsHigh
+            val keyH = if (oneRow) letterRowH else totalH / Layouts.rows(page, numberRow, compact)
+            fun rowTop(y: Float) = topPad + if (oneRow && y >= 1f) firstH + (y - 1f) * keyH else y * keyH
+            fun rowH(y: Float) = if (oneRow && y < 1f) firstH else keyH
             val placed = ArrayList<PlacedKey>(specs.size)
             val keyW: Float
             if (split) {
@@ -409,15 +422,15 @@ class KeyboardModel(
                 val origin = floatArrayOf(edgePad, width - edgePad - halfW)
                 for (s in specs) {
                     val l = origin[s.half] + s.x * keyW
-                    val t = topPad + s.y * keyH
-                    placed.add(PlacedKey(s, l, t, l + s.w * keyW, t + keyH))
+                    val t = rowTop(s.y)
+                    placed.add(PlacedKey(s, l, t, l + s.w * keyW, t + rowH(s.y)))
                 }
             } else {
                 keyW = (width - 2 * edgePad) / Layouts.FULL_UNITS
                 for (s in specs) {
                     val l = edgePad + s.x * keyW
-                    val t = topPad + s.y * keyH
-                    placed.add(PlacedKey(s, l, t, l + s.w * keyW, t + keyH))
+                    val t = rowTop(s.y)
+                    placed.add(PlacedKey(s, l, t, l + s.w * keyW, t + rowH(s.y)))
                 }
             }
             val height = topPad + totalH + bottomPad

@@ -411,7 +411,7 @@ class EditingTest {
         assertTrue(Prefs(ime).oneRow)
         assertTrue(strip.compact)
         assertTrue(keyboard.isOneRow)
-        assertTrue(keyboard.height < tall * 0.6)
+        assertTrue(keyboard.height < tall * 0.65)
         swipe("hello")
         swipe("world")
         assertEquals("Hello world", text)

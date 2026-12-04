@@ -15,8 +15,8 @@ import kotlin.math.hypot
  * - **Turn**: the path bent by [TURN_DEG] or more, doubling back (the E-R-E of "there").
  *
  * Distances are in key widths, so folded and split feel the same. Positions are view pixels.
- * On the one-row layout a "key" is a QWERTY column's cap ([KeyboardModel.feelKeyAt]), so a
- * swipe ticks about as often as on the other layouts, not once per narrow letter.
+ * On the one-row layout a "key" is a QWERTY column (q a z, ...; [KeyboardModel.feelKeyAt]), so
+ * a swipe ticks about as often as on the other layouts, not once per narrow letter.
  */
 class SwipeFeel(private val out: Out) {
 

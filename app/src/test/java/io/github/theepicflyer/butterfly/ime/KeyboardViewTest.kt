@@ -384,7 +384,7 @@ class KeyboardViewTest {
     }
 
     @Test
-    fun oneRowHasEveryLetterInOneRowAtHalfTheHeight() {
+    fun oneRowHasEveryLetterInOneRowAtAboutHalfTheHeight() {
         for (width in listOf(2076, 1080)) {
             val kv = keyboard(width, Recorder())
             val tall = kv.measuredHeight
@@ -401,7 +401,7 @@ class KeyboardViewTest {
             for (code in listOf(Codes.SHIFT, Codes.DELETE, Codes.ENTER, Codes.SYMBOLS, Codes.SPACE, ','.code, '.'.code)) {
                 assertTrue("key $code", kv.keyFor(code) != null)
             }
-            assertTrue(kv.measuredHeight < tall * 0.6f)
+            assertTrue(kv.measuredHeight < tall * 0.65f)
             assertEquals(tall, kv.fullHeight(width)) // for the emoji panel
             assertTrue(kv.geometry!!.rowY != null)
             // Symbols keep their usual size.
@@ -458,7 +458,7 @@ class KeyboardViewTest {
         touch.press(0, qx, qy, 1000)
         touch.slide(0, px, py, 1000, 1800)
         touch.release(0, 1800)
-        // 26 letters on 9 caps: one tick per cap entered, not per letter.
+        // 26 letters in 9 columns: one tick per column entered, not per letter.
         assertEquals(8, keys)
     }
 
