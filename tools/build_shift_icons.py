@@ -13,8 +13,8 @@ from pathlib import Path
 OUT = Path(__file__).resolve().parent.parent / "app/src/main/res/drawable"
 HEAD_FRAC = 0.64
 LINE = 90.0  # line width, in the 960-unit viewport
-HALF_W = 360.0  # head half-width, outer edge
-STEM_HALF = 171.3  # stem half-width, outer edge (Material's)
+HALF_W = 395.0  # head half-width, outer edge
+STEM_HALF = 190.0  # stem half-width, outer edge
 CX = 480.0
 
 
