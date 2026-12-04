@@ -47,7 +47,7 @@ Number row, emoji key (off: hold comma for emoji), long-press symbol hints, popu
 
 Butterfly has no internet permission. It stores only the learned-words file and, if you turn it on, a swipe recording.
 
-"Record swipes on this phone" (off by default) shows a red dot on the left of the suggestion bar while it's on (tap it for settings), and saves each swiped word to app storage that is excluded from backups: the stroke points, the key positions, the candidates shown, and the outcome (`kept`, `picked` another suggestion, or `deleted` plus the word written instead within 30 s). Nothing else typed is saved, and password, incognito and no-learning fields are never recorded. "Save recording…" exports it as JSON lines. To measure the decoder against a recording:
+"Record swipes on this phone" (off by default) shows a red dot on the left of the suggestion bar while it's on, and saves each swiped word to app storage that is excluded from backups: the stroke points, the key positions, the candidates shown, and the outcome (`kept`, `picked` another suggestion, or `deleted` plus the word written instead within 30 s). Nothing else typed is saved, and password, incognito and no-learning fields are never recorded. "Save recording…" exports it as JSON lines. To measure the decoder against a recording:
 
 ```
 ./gradlew :app:testDebugUnitTest --tests '*ReplayTest*' -Dreplay=/path/to/butterfly-swipes.jsonl -i

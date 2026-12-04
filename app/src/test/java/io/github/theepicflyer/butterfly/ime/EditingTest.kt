@@ -204,6 +204,17 @@ class EditingTest {
     }
 
     @Test
+    fun suggestionsDontMoveForTheRecordingDot() {
+        val strip = child<SuggestionStrip>()
+        swipe("hello")
+        strip.recording = false
+        val before = strip.shownSlots()
+        strip.recording = true
+        assertEquals(before, strip.shownSlots())
+        strip.recording = false
+    }
+
+    @Test
     fun recordingShowsADotExceptInPrivateFields() {
         val strip = child<SuggestionStrip>()
         val sp = ime.getSharedPreferences(Prefs.NAME, 0)

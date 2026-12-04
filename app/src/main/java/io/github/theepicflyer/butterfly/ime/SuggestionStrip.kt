@@ -18,7 +18,8 @@ import kotlin.math.roundToInt
  * outwards. In split layouts nothing goes over the empty middle (see [gap]): the best word sits
  * next to it on the left, the second next to it on the right. With nothing to show, a gear on the right opens settings. In password and
  * incognito fields an icon on the left says so, and while swipes are being recorded a red dot
- * does (each with a label when there are no suggestions). Tapping the red dot opens settings.
+ * does (each with a label when there are no suggestions).
+ * Space for that icon is always kept free (mirrored on the right), so the slots never shift.
  */
 @SuppressLint("ViewConstructor")
 class SuggestionStrip(context: Context, private val listener: Listener) : View(context) {
@@ -84,12 +85,15 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
             else -> null
         }
 
-    /** Width kept free on the left for the privacy icon or recording dot. */
-    private fun iconW(): Float = if (indicator != null) height * 1.1f else 0f
+    /**
+     * Width kept free on the left for the privacy icon or recording dot, and on the right to keep
+     * the slots centered. Always reserved, so suggestions don't move when the icon comes and goes.
+     */
+    private fun iconW(): Float = height * 0.7f
 
     private fun layoutSlots() {
         val left = iconW()
-        val right = width.toFloat()
+        val right = width - iconW()
         val g = gap
         val bounds = ArrayList<Pair<Float, Float>>()
         val order: List<Int> // slot indices, best word first
@@ -145,10 +149,6 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
         if (privacy != Privacy.NONE) {
             PrivacyIcon.draw(canvas, privacy, left / 2, h / 2, h * 0.5f, theme.textDim, iconPaint)
         } else if (recording) {
-            if (pressedSlot == SETTINGS_DOT) {
-                fill.color = theme.keyPressed
-                canvas.drawCircle(left / 2, h / 2, h * 0.36f, fill)
-            }
             iconPaint.style = Paint.Style.FILL
             iconPaint.color = theme.recordDot
             canvas.drawCircle(left / 2, h / 2, h * 0.14f, iconPaint)
@@ -195,9 +195,7 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 longFired = false
-                if (recording && privacy == Privacy.NONE && e.x < iconW()) {
-                    pressedSlot = SETTINGS_DOT
-                } else if (words.isEmpty()) {
+                if (words.isEmpty()) {
                     pressedSlot = if (e.x > width - height * 1.4f) SETTINGS else -1
                 } else {
                     pressedSlot = slotAt(e.x) // -1 over the icon or the gap
@@ -210,7 +208,7 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
                 val slot = pressedSlot
                 pressedSlot = -1
                 if (!longFired) {
-                    if (slot == SETTINGS || slot == SETTINGS_DOT) listener.onOpenSettings()
+                    if (slot == SETTINGS) listener.onOpenSettings()
                     else slots.getOrNull(slot)?.let { listener.onSuggestionPicked(it) }
                 }
                 invalidate()
@@ -227,6 +225,5 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
     companion object {
         const val HEIGHT_DP = 44
         private const val SETTINGS = -2
-        private const val SETTINGS_DOT = -3
     }
 }
