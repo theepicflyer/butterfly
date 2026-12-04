@@ -186,6 +186,10 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     /** The placed key with this code, if shown (for tests). */
     fun keyFor(code: Int): PlacedKey? = model?.keys?.firstOrNull { it.code == code }
 
+    /** The key with [code] on [half] (0 left, 1 right), e.g. one of the two split spaces. */
+    fun keyFor(code: Int, half: Int): PlacedKey? =
+        model?.keys?.firstOrNull { it.code == code && it.spec.half == half } ?: keyFor(code)
+
     fun rebuild() {
         model = null
         requestLayout()

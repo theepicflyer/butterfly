@@ -15,7 +15,7 @@ To give the app more of the screen, the letters can collapse into a single row (
 1. Download `butterfly-<version>.apk` from the latest release (**Releases** on the repo page) and open it on the phone. Allow installs from that app if Android asks. Builds of open pull requests are under the **Actions** tab (artifact `butterfly-apk`).
 2. Open **Butterfly** from the app drawer.
 3. Tap **Turn on**, enable Butterfly, then come back and tap **Switch**. The card goes away once Butterfly is your keyboard.
-4. Swipe through the short animated intro to two-thumb swiping (it moves to **How to swipe** at the bottom once done or skipped), and try it in the test box on the same screen.
+4. Watch the short animated intro to two-thumb swiping (it moves to **How to swipe** at the bottom once dismissed), and try it in the test box on the same screen.
 
 Every build is signed with the same key (`keystore/debug.keystore`), so a newer APK installs over an older one.
 

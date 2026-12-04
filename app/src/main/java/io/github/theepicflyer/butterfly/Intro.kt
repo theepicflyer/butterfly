@@ -5,16 +5,16 @@ import android.graphics.Canvas
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
+import androidx.compose.animation.core.Easing
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,27 +22,20 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
@@ -55,153 +48,183 @@ import io.github.theepicflyer.butterfly.decoder.KeyGeometry
 import io.github.theepicflyer.butterfly.ime.KeyboardView
 import io.github.theepicflyer.butterfly.ime.Prefs
 import io.github.theepicflyer.butterfly.ime.SuggestionStrip
-import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import io.github.theepicflyer.butterfly.decoder.Stroke as SwipeStroke
 
-/** One page of the intro: a scripted two-thumb word and one line under it. */
-internal class IntroPage(val title: String, val body: String, val script: IntroScript)
-
 /**
- * A word typed by two scripted thumbs. Each thumb is down from [Thumb.down] to [Thumb.up] (ms
- * into the loop) and is on [Thumb.path]'s letters at the given times, gliding between them.
+ * One thumb touch: down on the first letter of [path], up at [up]. [path] is (ms, letter); the
+ * thumb glides between letters and a repeated letter is a rest. ' ' is the space on its side.
  */
-internal class IntroScript(val word: String, val alternatives: List<String>, val thumbs: List<Thumb>) {
-    class Thumb(val side: Int, val down: Float, val up: Float, val path: List<Pair<Float, Char>>)
-
-    /** When the word lands in the text box: just after both thumbs are up. */
-    val wordAt: Float get() = thumbs.maxOf { it.up } + 120f
+internal class Touch(val side: Int, val up: Float, val path: List<Pair<Float, Char>>) {
+    val down: Float get() = path.first().first
 }
 
-internal val INTRO_PAGES = listOf(
-    IntroPage(
-        "Swipe with both thumbs", "Each thumb takes its own side. Lift both to finish.",
-        IntroScript(
-            "the", listOf("they", "then", "thee"),
-            listOf(
-                IntroScript.Thumb(0, 300f, 1000f, listOf(300f to 't', 540f to 't', 900f to 'e')),
-                IntroScript.Thumb(1, 430f, 560f, listOf(430f to 'h')),
-            ),
-        ),
-    ),
-    IntroPage(
-        "Take turns", "Whichever thumb gets there first goes first.",
-        IntroScript(
-            "form", listOf("from", "firm", "forms"),
-            listOf(
-                IntroScript.Thumb(0, 300f, 1150f, listOf(300f to 'f', 520f to 'f', 800f to 'r')),
-                IntroScript.Thumb(1, 420f, 1150f, listOf(420f to 'o', 700f to 'o', 1050f to 'm')),
-            ),
-        ),
-    ),
-    IntroPage(
-        "Rest a thumb", "Hold a letter while the other thumb swipes.",
-        IntroScript(
-            "people", listOf("peoples", "purple", "pebble"),
-            listOf(
-                IntroScript.Thumb(1, 300f, 1250f, listOf(300f to 'p', 500f to 'p', 680f to 'o', 860f to 'p', 1080f to 'l')),
-                IntroScript.Thumb(0, 420f, 1250f, listOf(420f to 'e')),
-            ),
-        ),
-    ),
+/**
+ * A step of the intro: some touches (ms from the step's start, which is [pause] after the last
+ * step ended), then what the text box and the suggestion bar show once they're done.
+ */
+internal class IntroStep(
+    val touches: List<Touch>,
+    val text: String,
+    val suggestions: List<String>,
+    val bold: Boolean = false,
+    val pause: Float = 300f,
 )
 
-/** Length of one loop of a page's animation. */
-internal const val INTRO_LOOP_MS = 3400
+/** The steps laid end to end. */
+internal class IntroScript(steps: List<IntroStep>, lead: Float, hold: Float) {
+    /** What the text box and bar show from [at] on. */
+    class Shown(val at: Float, val text: String, val suggestions: List<String>, val bold: Boolean)
+
+    val touches: List<Touch>
+    val shown: List<Shown>
+    val length: Float
+
+    init {
+        val touches = ArrayList<Touch>()
+        val shown = ArrayList<Shown>()
+        var end = lead
+        for ((i, step) in steps.withIndex()) {
+            val start = if (i == 0) end else end + step.pause
+            for (t in step.touches) touches.add(Touch(t.side, start + t.up, t.path.map { (ms, c) -> start + ms to c }))
+            end = start + step.touches.maxOf { it.up }
+            // Just after the word's grace period, when the keyboard hands it over.
+            shown.add(Shown(end + 110f, step.text, step.suggestions, step.bold))
+        }
+        this.touches = touches
+        this.shown = shown
+        length = end + hold
+    }
+}
+
+private const val L = 0
+private const val R = 1
+private val LIKE = listOf(
+    Touch(R, 470f, listOf(0f to 'l', 50f to 'l', 220f to 'i', 400f to 'k')),
+    Touch(L, 540f, listOf(420f to 'e', 520f to 'e')),
+)
+
+/**
+ * "Smooth like butter, fly like a butterfly", typed with two thumbs. Each word is one swipe made
+ * of both thumbs' strokes; letters are visited in order across the two. A thumb never holds a key
+ * alone for the long-press delay (350 ms), or its popup opens.
+ */
+internal val INTRO = IntroScript(
+    listOf(
+        IntroStep(
+            listOf(
+                Touch(L, 600f, listOf(0f to 's', 240f to 's', 520f to 't')),
+                Touch(R, 800f, listOf(130f to 'm', 180f to 'm', 380f to 'o', 540f to 'o', 740f to 'h')),
+            ),
+            "Smooth ", listOf("Smoothly", "Smooths", "Soothe"),
+        ),
+        IntroStep(LIKE, "Smooth like ", listOf("likes", "lime", "lie")),
+        IntroStep(
+            listOf(
+                Touch(R, 300f, listOf(0f to 'b', 50f to 'b', 230f to 'u')),
+                Touch(L, 700f, listOf(260f to 't', 320f to 't', 480f to 'e', 640f to 'r')),
+            ),
+            "Smooth like butter ", listOf("better", "bitter", "butler"),
+        ),
+        // The comma takes the place of the space after "butter".
+        IntroStep(listOf(Touch(L, 100f, listOf(0f to ','))), "Smooth like butter, ", emptyList(), pause = 220f),
+        IntroStep(
+            listOf(
+                Touch(L, 230f, listOf(0f to 'f', 150f to 'f')),
+                Touch(R, 420f, listOf(120f to 'l', 170f to 'l', 360f to 'y')),
+            ),
+            "Smooth like butter, fly ", listOf("fry", "flu", "flay"),
+        ),
+        IntroStep(LIKE, "Smooth like butter, fly like ", listOf("likes", "lime", "lie")),
+        // A tapped word, then space.
+        IntroStep(listOf(Touch(L, 110f, listOf(0f to 'a'))), "Smooth like butter, fly like a", listOf("a", "an", "as"), bold = true),
+        IntroStep(listOf(Touch(R, 100f, listOf(0f to ' '))), "Smooth like butter, fly like a ", emptyList(), pause = 200f),
+        IntroStep(
+            listOf(
+                Touch(R, 300f, listOf(0f to 'b', 50f to 'b', 230f to 'u')),
+                Touch(L, 900f, listOf(260f to 't', 320f to 't', 480f to 'e', 640f to 'r', 820f to 'f')),
+                Touch(R, 1140f, listOf(850f to 'l', 900f to 'l', 1080f to 'y')),
+            ),
+            "Smooth like butter, fly like a butterfly ", listOf("butterflies", "butterfly's", "butterfat"),
+        ),
+    ),
+    lead = 500f, hold = 2200f,
+)
 
 /** Off in screenshot tests: a looping animation never lets Robolectric's main looper go idle. */
 internal var introLoops = true
 
-/**
- * A swipeable intro to two-thumb swiping, in the style of Pixel's setup animations. Scripted
- * thumbs never hold a key alone for the long-press delay, or its popup opens.
- */
+/** The intro to two-thumb swiping, in the style of Pixel's setup animations. */
 @Composable
 internal fun Intro(doneLabel: String, onDone: () -> Unit, modifier: Modifier = Modifier) {
-    val pager = rememberPagerState { INTRO_PAGES.size }
-    val scope = rememberCoroutineScope()
     Column(modifier) {
-        HorizontalPager(pager) { page ->
-            Column {
-                IntroAnimation(page, playing = pager.currentPage == page)
-                Text(
-                    INTRO_PAGES[page].title,
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.padding(top = 16.dp),
-                )
-                Text(
-                    INTRO_PAGES[page].body,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
-            }
-        }
-        Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                repeat(INTRO_PAGES.size) { i ->
-                    val on = i == pager.currentPage
-                    Box(
-                        Modifier
-                            .size(if (on) 8.dp else 6.dp)
-                            .clip(CircleShape)
-                            .background(if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
-                    )
-                }
-            }
+        IntroAnimation()
+        Text(
+            "Swipe with both thumbs",
+            style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.padding(top = 16.dp),
+        )
+        Text(
+            "Each thumb swipes its own half. Lift both to end a word.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 2.dp),
+        )
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp)) {
             Spacer(Modifier.weight(1f))
-            val last = pager.currentPage == INTRO_PAGES.size - 1
-            if (!last) TextButton(onClick = onDone) { Text("Skip") }
-            Spacer(Modifier.width(4.dp))
-            Button(onClick = { if (last) onDone() else scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } }) {
-                Text(if (last) doneLabel else "Next")
-            }
+            Button(onClick = onDone) { Text(doneLabel) }
         }
     }
 }
 
 @Composable
-private fun IntroAnimation(page: Int, playing: Boolean) {
-    val ms = if (playing && introLoops) {
+private fun IntroAnimation() {
+    val length = INTRO.length.roundToInt()
+    val ms = if (introLoops) {
         val loop = rememberInfiniteTransition(label = "intro")
         loop.animateFloat(
-            0f, INTRO_LOOP_MS.toFloat(),
-            infiniteRepeatable(tween(INTRO_LOOP_MS, easing = LinearEasing)),
+            0f, length.toFloat(),
+            infiniteRepeatable(tween(length, easing = LinearEasing)),
             label = "intro-time",
         ).value
     } else {
         0f
     }
-    IntroScene(page, ms)
+    IntroScene(ms)
 }
 
 /**
- * Frame [ms] of [page]: a text box above the real suggestion bar and split keyboard, drawn
- * scaled down from the unfolded screen, with scripted thumbs touching it. The keyboard gets
- * real touch events, so trails, previews and colors are the keyboard's own. Frames must come
- * in time order; going back starts the loop over.
+ * Frame [ms] of the intro: a text box above the real suggestion bar and split keyboard, drawn
+ * scaled down from the unfolded screen, with scripted thumbs touching it. The keyboard gets real
+ * touch events, so trails, previews and colors are the keyboard's own. Frames must come in time
+ * order; going back starts the loop over.
  */
 @Composable
-internal fun IntroScene(page: Int, ms: Float, modifier: Modifier = Modifier) {
+internal fun IntroScene(ms: Float, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val stage = remember(page) { IntroStage(context, INTRO_PAGES[page].script) }
+    val stage = remember { IntroStage(context, INTRO) }
     SideEffect { stage.advance(ms) }
     val colors = MaterialTheme.colorScheme
     val measurer = rememberTextMeasurer()
-    val script = INTRO_PAGES[page].script
     Column(modifier) {
-        // The app's text box.
+        // The app's text box. A long line scrolls to keep the caret in view.
         Canvas(Modifier.fillMaxWidth().height(44.dp)) {
-            val t = ms
             val corner = CornerRadius(12.dp.toPx())
             drawRoundRect(colors.surface, size = size, cornerRadius = corner)
             drawRoundRect(colors.outlineVariant, size = size, cornerRadius = corner, style = Stroke(1.dp.toPx()))
-            val shown = if (t >= script.wordAt) 1f - seg(t, INTRO_LOOP_MS - 500f, INTRO_LOOP_MS - 200f) else 0f
-            val text = measurer.measure(script.word + " ", TextStyle(fontSize = 16.sp, color = colors.onSurface.copy(alpha = shown)))
-            val x = 14.dp.toPx()
+            val alpha = 1f - seg(ms, INTRO.length - 500f, INTRO.length - 150f)
+            val shown = INTRO.shown.lastOrNull { it.at <= ms }?.text ?: ""
+            val text = measurer.measure(shown, TextStyle(fontSize = 15.sp, color = colors.onSurface.copy(alpha = alpha)))
+            val pad = 14.dp.toPx()
+            val x = pad - maxOf(0f, text.size.width - (size.width - 2 * pad))
             val y = (size.height - text.size.height) / 2
-            drawText(text, topLeft = Offset(x, y))
-            val cx = x + if (shown > 0.5f) text.size.width.toFloat() else 0f
+            clipRect(left = pad / 2, right = size.width - pad / 2) {
+                drawText(text, topLeft = Offset(x, y))
+            }
+            val cx = x + text.size.width + 1.5.dp.toPx()
             drawLine(colors.primary, Offset(cx, y + 3.dp.toPx()), Offset(cx, y + text.size.height - 3.dp.toPx()), 2.dp.toPx())
         }
         Spacer(Modifier.height(10.dp))
@@ -211,7 +234,6 @@ internal fun IntroScene(page: Int, ms: Float, modifier: Modifier = Modifier) {
                 .aspectRatio(stage.width.toFloat() / stage.height)
                 .clip(RoundedCornerShape(16.dp)),
         ) {
-            val t = ms
             val s = size.width / stage.width
             drawIntoCanvas { c ->
                 val n = c.nativeCanvas
@@ -221,8 +243,8 @@ internal fun IntroScene(page: Int, ms: Float, modifier: Modifier = Modifier) {
                 n.restore()
             }
             // The thumbs, in their trail colors, a little bigger than a key.
-            for ((side, at) in stage.fingers(t)) {
-                val color = Color(if (side == 0) stage.kv.theme.trailLeft else stage.kv.theme.trailRight)
+            for ((side, at) in stage.fingers(ms)) {
+                val color = Color(if (side == L) stage.kv.theme.trailLeft else stage.kv.theme.trailRight)
                 val center = Offset(at.first * s, at.second * s)
                 val r = stage.keyW * s * 0.55f
                 drawCircle(color.copy(alpha = 0.22f), r, center)
@@ -264,6 +286,10 @@ private class IntroStage(context: Context, val script: IntroScript) {
     val width = (UNFOLDED_DP * density).roundToInt()
     val height: Int
     val keyW: Float
+    private val keyH: Float
+
+    /** Each touch's waypoints in keyboard pixels: (ms, x, y). */
+    private val paths: List<List<Triple<Float, Float, Float>>>
 
     init {
         val exactly = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY)
@@ -274,7 +300,10 @@ private class IntroStage(context: Context, val script: IntroScript) {
         strip.layout(0, 0, width, strip.measuredHeight)
         strip.gap = kv.centerGap
         height = strip.measuredHeight + kv.measuredHeight
-        keyW = kv.keyFor('q'.code)!!.let { it.right - it.left }
+        val q = kv.keyFor('q'.code)!!
+        keyW = q.right - q.left
+        keyH = q.bottom - q.top
+        paths = script.touches.mapIndexed { i, t -> aims(i, t) }
     }
 
     fun draw(canvas: Canvas) {
@@ -285,45 +314,124 @@ private class IntroStage(context: Context, val script: IntroScript) {
         canvas.restore()
     }
 
-    private fun center(c: Char) = kv.keyFor(c.code)!!.let { it.cx to it.cy }
+    /**
+     * Where a thumb aims for each letter: off the key's center like a real thumb, a little
+     * toward its own corner. While resting it creeps a little, less than a tap's slop.
+     */
+    private fun aims(i: Int, t: Touch): List<Triple<Float, Float, Float>> {
+        val out = ArrayList<Triple<Float, Float, Float>>()
+        val outward = if (t.side == L) -0.06f else 0.06f
+        for ((j, wp) in t.path.withIndex()) {
+            val (ms, c) = wp
+            val seed = i * 64 + j * 4
+            if (j > 0 && c == t.path[j - 1].second) {
+                val (_, px, py) = out.last()
+                out.add(Triple(ms, px + noise(seed) * 0.07f * keyW, py + noise(seed + 1) * 0.06f * keyH))
+            } else {
+                val k = kv.keyFor(c.code, t.side)!!
+                out.add(
+                    Triple(
+                        ms,
+                        k.cx + (outward + noise(seed) * 0.22f) * keyW,
+                        k.cy + (0.08f + noise(seed + 1) * 0.2f) * keyH,
+                    ),
+                )
+            }
+        }
+        return out
+    }
 
-    /** Where each thumb that is down at [ms] is, in keyboard pixels, by thumb index. */
+    /**
+     * Where each thumb that is down at [ms] is, in keyboard pixels, by touch. Strokes curve
+     * through the aim points (Catmull-Rom, so corners are rounded), bow away from the thumb's
+     * base at the bottom corner, and speed up from a rest and slow into one.
+     */
     private fun positions(ms: Float): Map<Int, Pair<Float, Float>> {
         val out = HashMap<Int, Pair<Float, Float>>()
-        for ((i, th) in script.thumbs.withIndex()) {
-            if (ms < th.down || ms >= th.up) continue
-            val path = th.path
-            var at = center(path.last().second)
-            for (j in 0 until path.size - 1) {
-                val (t0, c0) = path[j]
-                val (t1, c1) = path[j + 1]
-                if (ms < t1) {
-                    val f = FastOutSlowInEasing.transform(((ms - t0) / (t1 - t0)).coerceIn(0f, 1f))
-                    val a = center(c0)
-                    val b = center(c1)
-                    at = (a.first + (b.first - a.first) * f) to (a.second + (b.second - a.second) * f)
-                    break
-                }
+        for ((i, t) in script.touches.withIndex()) {
+            if (ms < t.down || ms >= t.up) continue
+            val p = paths[i]
+            val j = p.indexOfLast { it.first <= ms }.coerceAtLeast(0)
+            if (j == p.size - 1) {
+                out[i] = p[j].second to p[j].third
+                continue
             }
-            out[i] = at
+            val a = p[j]
+            val b = p[j + 1]
+            val u = ((ms - a.first) / (b.first - a.first)).coerceIn(0f, 1f)
+            val rest = t.path[j].second == t.path[j + 1].second
+            if (rest) {
+                out[i] = lerp(a.second, b.second, u) to lerp(a.third, b.third, u)
+                continue
+            }
+            fun moving(k: Int) = k >= 0 && k + 1 < p.size && t.path[k].second != t.path[k + 1].second
+            val fromRest = !moving(j - 1)
+            val toRest = !moving(j + 1)
+            val easing: Easing = when {
+                fromRest && toRest -> FastOutSlowInEasing
+                fromRest -> FastOutLinearInEasing
+                toRest -> LinearOutSlowInEasing
+                else -> LinearEasing
+            }
+            val e = easing.transform(u)
+            val p0 = if (fromRest) a else p[j - 1]
+            val p3 = if (toRest) b else p[j + 2]
+            var x = catmullRom(p0.second, a.second, b.second, p3.second, e)
+            var y = catmullRom(p0.third, a.third, b.third, p3.third, e)
+            // Bow away from the thumb's base (the bottom outer corner).
+            val dx = b.second - a.second
+            val dy = b.third - a.third
+            val len = hypot(dx, dy)
+            if (len > 0f) {
+                var nx = -dy / len
+                var ny = dx / len
+                val baseX = if (t.side == L) 0f else width.toFloat()
+                if (nx * ((a.second + b.second) / 2 - baseX) + ny * ((a.third + b.third) / 2 - kv.height) < 0) {
+                    nx = -nx
+                    ny = -ny
+                }
+                val sn = sin(PI.toFloat() * e)
+                val bow = (0.07f + 0.05f * noise(i * 64 + j * 4 + 2)) * len * sn * sn
+                x += nx * bow
+                y += ny * bow
+            }
+            out[i] = x to y
         }
         return out
     }
 
     /** The thumbs down at [ms] as (side, position) in bar-and-keyboard pixels. */
     fun fingers(ms: Float): List<Pair<Int, Pair<Float, Float>>> =
-        positions(ms).map { (i, p) -> script.thumbs[i].side to (p.first to p.second + strip.height) }
+        positions(ms).map { (i, p) -> script.touches[i].side to (p.first to p.second + strip.height) }
 
     private val down = LinkedHashMap<Int, Pair<Float, Float>>()
     private var gestureStart = 0L
     private var last = -1f
-    private var wordShown = false
+    private var shownCount = 0
 
-    /** Sends the touches that happened between the last frame and [ms]. */
+    /**
+     * Sends the touches that happened between the last frame and [ms], every [STEP_MS], so the
+     * trail is as smooth as on the phone whatever the frame rate.
+     */
     fun advance(ms: Float) {
         if (ms < last) restart()
-        last = ms
         val now = SystemClock.uptimeMillis()
+        var t = if (last < 0f) ms else minOf(last + STEP_MS, ms)
+        while (true) {
+            touch(t, now - (ms - t).toLong())
+            if (t >= ms) break
+            t = minOf(t + STEP_MS, ms)
+        }
+        last = ms
+        while (shownCount < script.shown.size && ms >= script.shown[shownCount].at) {
+            val s = script.shown[shownCount++]
+            strip.setSuggestions(s.suggestions, boldBest = s.bold)
+        }
+        // Capitals until the first word is in, as at the start of a field.
+        kv.autoCaps = shownCount == 0
+    }
+
+    private fun touch(ms: Float, now: Long) {
         val want = positions(ms)
         for (id in down.keys.toList()) if (id !in want) release(id, now)
         if (want.keys.any { it in down && want[it] != down[it] }) {
@@ -331,10 +439,6 @@ private class IntroStage(context: Context, val script: IntroScript) {
             send(MotionEvent.ACTION_MOVE, now)
         }
         for ((id, p) in want) if (id !in down) press(id, p, now)
-        if (!wordShown && ms >= script.wordAt) {
-            wordShown = true
-            strip.setSuggestions(script.alternatives, boldBest = false)
-        }
     }
 
     private fun restart() {
@@ -342,7 +446,8 @@ private class IntroStage(context: Context, val script: IntroScript) {
             send(MotionEvent.ACTION_CANCEL, SystemClock.uptimeMillis())
             down.clear()
         }
-        wordShown = false
+        last = -1f
+        shownCount = 0
         strip.setSuggestions(emptyList())
     }
 
@@ -377,8 +482,29 @@ private class IntroStage(context: Context, val script: IntroScript) {
 
     companion object {
         const val UNFOLDED_DP = 790f
+        const val STEP_MS = 8f
     }
 }
 
 /** 0 before [a], 1 after [b], linear between. */
 private fun seg(ms: Float, a: Float, b: Float) = ((ms - a) / (b - a)).coerceIn(0f, 1f)
+
+private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t
+
+/** The point at [t] between [p1] and [p2] on a Catmull-Rom curve. */
+private fun catmullRom(p0: Float, p1: Float, p2: Float, p3: Float, t: Float): Float {
+    val t2 = t * t
+    val t3 = t2 * t
+    return 0.5f * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (3 * p1 - p0 - 3 * p2 + p3) * t3)
+}
+
+/** A fixed pseudo-random number in -1..1 for [seed], so every loop is the same. */
+private fun noise(seed: Int): Float {
+    var x = seed * -0x61c88647 + 0x3c6ef372
+    x = x xor (x ushr 15)
+    x *= -0x7a143589
+    x = x xor (x ushr 13)
+    x *= -0x3d4d51cb
+    x = x xor (x ushr 16)
+    return (x and 0xFFFF) / 32767.5f - 1f
+}

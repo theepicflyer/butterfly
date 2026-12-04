@@ -44,31 +44,27 @@ class SettingsScreenshotTest {
         shoot("after-intro")
     }
 
-    /** Frames of each intro page, for a look at the animation. */
+    /** Frames of the intro, for a look at the animation. */
     @Test
     @Config(qualifiers = "w411dp-h915dp-420dpi")
     fun introFrames() {
         val activity = Robolectric.buildActivity(androidx.activity.ComponentActivity::class.java).setup().get()
-        var page by mutableFloatStateOf(0f)
         var ms by mutableFloatStateOf(0f)
         val view = ComposeView(activity).apply {
-            setContent { ButterflyTheme { IntroScene(page.toInt(), ms) } }
+            setContent { ButterflyTheme { IntroScene(ms) } }
         }
         activity.setContentView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        for (p in INTRO_PAGES.indices) {
-            val out = File("build/screenshots/intro-$p").apply { deleteRecursively(); mkdirs() }
-            page = p.toFloat()
-            var frame = 0
-            var t = 0f
-            while (t < INTRO_LOOP_MS) {
-                ms = t
-                // The keyboard's own timers (word end, trail fade) run on the clock.
-                shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(33))
-                val bmp = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-                view.draw(Canvas(bmp))
-                File(out, "%03d.png".format(frame++)).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                t += 1000f / 30
-            }
+        val out = File("build/screenshots/intro").apply { deleteRecursively(); mkdirs() }
+        var frame = 0
+        var t = 0f
+        while (t < INTRO.length) {
+            ms = t
+            // The keyboard's own timers (word end, trail fade) run on the clock.
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(33))
+            val bmp = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            view.draw(Canvas(bmp))
+            File(out, "%03d.png".format(frame++)).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            t += 1000f / 30
         }
     }
 
