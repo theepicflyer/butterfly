@@ -189,8 +189,9 @@ object Layouts {
                 l(0).chars("q w e r t"),
                 l(1).skip(step).chars("a s d f g"),
                 l(2).key("shift", Codes.SHIFT, 1f + step).chars("z x c v"),
-                l(3).key("?123", Codes.SYMBOLS).key(",").apply {
-                    if (emojiKey) key("emoji", Codes.EMOJI).key("space", Codes.SPACE, 2f) else key("space", Codes.SPACE, 3f)
+                // ?123 as wide as shift above it; space gives up the difference.
+                l(3).key("?123", Codes.SYMBOLS, 1f + step).key(",").apply {
+                    if (emojiKey) key("emoji", Codes.EMOJI).key("space", Codes.SPACE, 2f - step) else key("space", Codes.SPACE, 3f - step)
                 },
                 r(0).chars("y u i o p"),
                 r(1).skip(step).chars("h j k l"),
