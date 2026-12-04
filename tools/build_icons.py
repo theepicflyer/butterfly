@@ -2,7 +2,7 @@
 
 Downloads Material Symbols Rounded SVGs (Apache 2.0) from Google's icon CDN and writes
 them as vector drawables. Weight 600. Filled where the icon has a filled form, except the outlined
-shift-off and backspace (a solid arrow on a grey key read as shift being on).
+backspace. key_shift_off (outlined shift) is hand-edited and not touched by this script.
     python3 tools/build_icons.py
 
 key_enter, key_go, key_prev and key_done are drawn by hand (Material has no solid
@@ -17,7 +17,6 @@ URL = "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsrounded/{
 
 # drawable name -> (Material name, style)
 ICONS = {
-    "key_shift_off": ("shift", "wght600"),  # outlined: shift is off
     "key_shift": ("shift", "wght600fill1"),
     "key_shift_lock": ("shift_lock", "wght600fill1"),
     "key_backspace": ("backspace", "wght600"),
