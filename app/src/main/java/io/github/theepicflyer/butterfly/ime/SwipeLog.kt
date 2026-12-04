@@ -167,6 +167,7 @@ object SwipeLog {
         return JSONObject()
             .put("v", 1)
             .put("split", split)
+            .apply { if (geometry.rowY != null) put("oneRow", true) }
             .put("keys", JSONArray().apply {
                 for (i in 0 until 26) put(JSONArray().put(r(geometry.cx[i])).put(r(geometry.cy[i])))
             })

@@ -15,6 +15,8 @@ import kotlin.math.hypot
  * - **Turn**: the path bent by [TURN_DEG] or more, doubling back (the E-R-E of "there").
  *
  * Distances are in key widths, so folded and split feel the same. Positions are view pixels.
+ * On the one-row layout a "key" is a QWERTY column's cap ([KeyboardModel.feelKeyAt]), so a
+ * swipe ticks about as often as on the other layouts, not once per narrow letter.
  */
 class SwipeFeel(private val out: Out) {
 
@@ -58,7 +60,7 @@ class SwipeFeel(private val out: Out) {
         val unit = model.keyW
         if (!started) {
             started = true
-            key = model.keyAt(x, y)
+            key = model.feelKeyAt(x, y)
             sx = x; sy = y; lastT = t
             push(x, y)
             return
@@ -76,7 +78,7 @@ class SwipeFeel(private val out: Out) {
 
         // A new key counts once the finger is clearly off the old one, so a path along the
         // line between two keys doesn't buzz.
-        val k = model.keyAt(x, y)
+        val k = model.feelKeyAt(x, y)
         if (k !== key && (key?.distanceTo(x, y) ?: Float.MAX_VALUE) > MARGIN * unit) {
             key = k
             if (k != null && live) out.key(speed, t)

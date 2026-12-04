@@ -28,14 +28,32 @@ class KeySpec(val label: String, val code: Int, val half: Int, val x: Float, val
 
     /** Characters offered by a long press, first one preselected. */
     var popup: List<String> = emptyList()
+
+    /**
+     * On the one-row layout, letters of one QWERTY column (q a z, w s x, ...) share a group and
+     * are drawn on one key cap; -1 elsewhere.
+     */
+    var group: Int = -1
 }
 
 enum class Page { LETTERS, SYMBOLS, SYMBOLS2 }
 
-/** Static key layouts: a split one for the unfolded screen and a full one for narrow screens. */
+/**
+ * Static key layouts: a split one for the unfolded screen and a full one for narrow screens,
+ * each also as a one-row ("compact") letters page.
+ */
 object Layouts {
     const val SPLIT_UNITS = 5f
     const val FULL_UNITS = 10f
+
+    /**
+     * Letters of the one-row layout, as QWERTY's typing columns (q-a-z, w-s-x, ...) left to
+     * right: each column's top-row letter first. Split, the row is cut between g and b, so each
+     * half has the same letters as on the split layout. P joins O-L so no cap is one letter wide.
+     */
+    const val ROW_FULL = "qaz wsx edc rfv tgb yhn ujm ik olp"
+    const val ROW_LEFT = "qaz wsx edc rfv tg"
+    const val ROW_RIGHT = "byhn ujm ik olp"
 
     private class RowBuilder(val half: Int, val y: Float) {
         val keys = ArrayList<KeySpec>()
@@ -58,7 +76,9 @@ object Layouts {
     /**
      * Keys for [page]. With [numberRow], the letters page gets a row of digits on top. With
      * [emojiKey], the letters page has an emoji key; without it, holding comma opens emoji. With
-     * [stagger], split letter rows step half a key per row; without it they line up.
+     * [stagger], split letter rows step half a key per row; without it they line up. With
+     * [compact], the letters page is one row of letters above the bottom row ([buildCompact]);
+     * other pages are unchanged.
      * Hints and long-press characters are filled in from [LETTER_HINTS], [ACCENTS] and [ALTERNATES].
      */
     fun build(
@@ -67,14 +87,21 @@ object Layouts {
         numberRow: Boolean = false,
         emojiKey: Boolean = false,
         stagger: Boolean = true,
+        compact: Boolean = false,
     ): List<KeySpec> {
-        val keys = if (split) buildSplit(page, numberRow, emojiKey, stagger) else buildFull(page, numberRow, emojiKey)
+        val oneRow = compact && page == Page.LETTERS
+        val keys = when {
+            oneRow -> buildCompact(split, emojiKey)
+            split -> buildSplit(page, numberRow, emojiKey, stagger)
+            else -> buildFull(page, numberRow, emojiKey)
+        }
         val digitsOnTop = numberRow && page == Page.LETTERS
         for (k in keys) {
             if (k.isLetter) {
                 val c = k.code.toChar()
                 val hint = LETTER_HINTS[c]
-                k.hint = if (digitsOnTop && hint != null && hint[0].isDigit()) null else hint
+                // One-row letters are too narrow for a corner hint; holding them still works.
+                k.hint = if (oneRow || digitsOnTop && hint != null && hint[0].isDigit()) null else hint
                 k.popup = listOfNotNull(hint) + (ACCENTS[c]?.split(' ') ?: emptyList())
             } else if (k.isChar) {
                 k.popup = ALTERNATES[k.label]?.split(' ') ?: emptyList()
@@ -86,7 +113,53 @@ object Layouts {
     }
 
     /** Number of rows on [page]. */
-    fun rows(page: Page, numberRow: Boolean): Int = if (numberRow && page == Page.LETTERS) 5 else 4
+    fun rows(page: Page, numberRow: Boolean, compact: Boolean = false): Int = when {
+        page != Page.LETTERS -> 4
+        compact -> 2
+        numberRow -> 5
+        else -> 4
+    }
+
+    /**
+     * The one-row letters page: every letter in one row ([ROW_FULL], or [ROW_LEFT] and
+     * [ROW_RIGHT] when split), all letters the same width, then the bottom row with shift and
+     * delete added. No number row: the digits are on hold, as on the other layouts.
+     */
+    private fun buildCompact(split: Boolean, emojiKey: Boolean): List<KeySpec> {
+        val out = ArrayList<KeySpec>()
+        var group = 0
+        fun letters(half: Int, columns: String, units: Float) {
+            val cols = columns.split(' ')
+            val w = units / cols.sumOf { it.length }
+            val row = RowBuilder(half, 0f)
+            for (col in cols) {
+                for (c in col) row.key(c.toString(), c.code, w).keys.last().group = group
+                group++
+            }
+            out.addAll(row.keys)
+        }
+        if (split) {
+            letters(0, ROW_LEFT, SPLIT_UNITS)
+            letters(1, ROW_RIGHT, SPLIT_UNITS)
+            out.addAll(
+                RowBuilder(0, 1f).key("shift", Codes.SHIFT).key("?123", Codes.SYMBOLS).key(",").apply {
+                    if (emojiKey) key("emoji", Codes.EMOJI).key("space", Codes.SPACE) else key("space", Codes.SPACE, 2f)
+                }.keys,
+            )
+            out.addAll(
+                RowBuilder(1, 1f).key("space", Codes.SPACE, 1.5f).key(".")
+                    .key("del", Codes.DELETE, 1.25f).key("enter", Codes.ENTER, 1.25f).keys,
+            )
+        } else {
+            letters(0, ROW_FULL, FULL_UNITS)
+            out.addAll(
+                RowBuilder(0, 1f).key("shift", Codes.SHIFT, 1.25f).key("?123", Codes.SYMBOLS, 1.25f).key(",").apply {
+                    if (emojiKey) key("emoji", Codes.EMOJI).key("space", Codes.SPACE, 2f) else key("space", Codes.SPACE, 3f)
+                }.key(".").key("del", Codes.DELETE, 1.25f).key("enter", Codes.ENTER, 1.25f).keys,
+            )
+        }
+        return out
+    }
 
     private fun buildSplit(page: Page, numberRow: Boolean, emojiKey: Boolean, stagger: Boolean): List<KeySpec> {
         val step = if (stagger) 0.5f else 0f
@@ -235,7 +308,38 @@ class KeyboardModel(
     val height: Float,
     val split: Boolean,
     val page: Page,
+    /** The one-row layout was asked for (it shows only on the letters page). */
+    val compact: Boolean = false,
 ) {
+    /**
+     * One-row letters page: one cap per letter group ([KeySpec.group]), spanning its letters,
+     * indexed by group. Empty on other layouts.
+     */
+    val caps: List<PlacedKey> = run {
+        val byGroup = keys.filter { it.spec.group >= 0 }.groupBy { it.spec.group }
+        if (byGroup.isEmpty()) return@run emptyList()
+        List(byGroup.keys.max() + 1) { g ->
+            val ks = byGroup.getValue(g)
+            val first = ks.first().spec
+            PlacedKey(
+                KeySpec("", 0, first.half, first.x, first.y), ks.minOf { it.left }, ks.minOf { it.top },
+                ks.maxOf { it.right }, ks.maxOf { it.bottom },
+            )
+        }
+    }
+
+    /** True when the letters are in one row (the one-row layout on its letters page). */
+    val oneRow: Boolean get() = caps.isNotEmpty()
+
+    /** The cap a one-row letter is drawn on, or null. */
+    fun capOf(key: PlacedKey): PlacedKey? = caps.getOrNull(key.spec.group)
+
+    /**
+     * What a moving finger feels as one key ([SwipeFeel]): the key under it, or on the one-row
+     * layout its letter's cap, so a swipe ticks about as often as on the other layouts.
+     */
+    fun feelKeyAt(x: Float, y: Float): PlacedKey? = keyAt(x, y)?.let { capOf(it) ?: it }
+
     /** Letter key centers in key units, for the decoders. */
     val geometry: KeyGeometry by lazy {
         val cx = FloatArray(26)
@@ -288,10 +392,15 @@ class KeyboardModel(
             numberRow: Boolean = false,
             emojiKey: Boolean = false,
             stagger: Boolean = true,
+            compact: Boolean = false,
         ): KeyboardModel {
-            val specs = Layouts.build(page, split, numberRow, emojiKey, stagger)
-            val totalH = letterRowH * Layouts.rows(Page.LETTERS, numberRow)
-            val keyH = totalH / Layouts.rows(page, numberRow)
+            val specs = Layouts.build(page, split, numberRow, emojiKey, stagger, compact)
+            // Every page is as tall as the letters page, except on the one-row layout: there the
+            // symbol pages keep their usual size (one-row symbols would be too small to hit).
+            val rowsHigh =
+                if (compact && page != Page.LETTERS) Layouts.rows(page, false) else Layouts.rows(Page.LETTERS, numberRow, compact)
+            val totalH = letterRowH * rowsHigh
+            val keyH = totalH / Layouts.rows(page, numberRow, compact)
             val placed = ArrayList<PlacedKey>(specs.size)
             val keyW: Float
             if (split) {
@@ -312,7 +421,7 @@ class KeyboardModel(
                 }
             }
             val height = topPad + totalH + bottomPad
-            return KeyboardModel(placed, keyW, keyH, width, height, split, page)
+            return KeyboardModel(placed, keyW, keyH, width, height, split, page, compact)
         }
     }
 }

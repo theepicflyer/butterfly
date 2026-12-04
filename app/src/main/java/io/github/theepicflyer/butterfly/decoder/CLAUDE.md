@@ -7,7 +7,14 @@ Pure Kotlin, no Android dependencies, so it runs fast in JVM unit tests. Coordin
 - `GestureDecoder.kt`: swipe decoding. Two or more strokes means two thumbs. For each word, a depth-first search assigns every letter to a stroke (`search`/`evaluate`): a stroke may take letters on its own half (`KeyGeometry.SIDE` of its start key), or letters on the other half that its path passes within `crossRadius` of (cost `crossWeight` each). Each stroke's first and last letters must be in its start/end masks; assignments whose letters are wildly out of time order (`orderSlackMs`) are skipped. Each stroke is compared with the ideal path through its letters by DTW, plus endpoint and corner terms, combined with the frequency prior. The top `rerank` candidates are re-ranked with thumb timing ("from" vs "form"), which can also pick a different assignment. Tunables are in `GestureDecoder.Params`.
 - `TapCorrector.kt`: corrections for tapped words, from tap positions.
 - `Lexicon.kt`: the dictionary (`assets/words_en.txt`, built by `tools/build_dictionary.py`), learned words, blocked words, completions.
-- `KeyGeometry.kt`: letter key centers and which half each letter is on.
+- `KeyGeometry.kt`: letter key centers and which half each letter is on. `rowY` is set when every letter is on one row (the one-row layout); then `GestureDecoder` and `TapCorrector` move touches onto that row (`onRow`), so only x counts. Detected from the geometry, so recordings replay without a flag.
+
+## One-row letters
+
+- Same `Params` as the other layouts: a grid over sigma, lm, endpoint, corner and length weights moved simulated one-row accuracy by a point or two at most. Tighter endpoint margin (0.5) halved decode time but cost 4-5 points top-3; one row stays at the default 0.75, about 7-15 ms per word on a desktop JVM (more words pass the start/end masks in 1D).
+- Simulated numbers (`DecoderAccuracyTest.oneRowLayouts`, posSd 0.28 as elsewhere): two thumbs split 78% top-1 on common words, one finger folded 63%, two thumbs folded 76%. Two thumbs beat one finger: the interleaving carries information a 1D path lacks.
+- Taps: `TapCorrector.rowSigma` 0.3 (vs 0.45), and the IME replaces a tapped real word when a correction beats it by `ONE_ROW_MARGIN` (2 nats). Without the tighter sigma a precise "nut" became "but". Learned words get a prior boost, so a word typed on purpose a few times stops being replaced.
+- Ideas not tried: a speed term (fingers slow at letters in the middle of a straight run, which DTW on arc length ignores).
 
 ## Changing the decoder
 

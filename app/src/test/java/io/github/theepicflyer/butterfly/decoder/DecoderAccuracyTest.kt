@@ -26,6 +26,12 @@ class DecoderAccuracyTest {
         val fullGeo: KeyGeometry =
             KeyboardModel.place(Page.LETTERS, false, 1080f, 140f, 0.34f, 8f, 0f, 0f).geometry
 
+        /** The one-row layout ([Layouts.ROW_FULL]), unfolded (split) and folded. */
+        val rowSplitGeo: KeyGeometry =
+            KeyboardModel.place(Page.LETTERS, true, 2076f, 146f, 0.34f, 21f, 0f, 0f, compact = true).geometry
+        val rowFullGeo: KeyGeometry =
+            KeyboardModel.place(Page.LETTERS, false, 1080f, 140f, 0.34f, 8f, 0f, 0f, compact = true).geometry
+
         /** Words drawn in proportion to how often they are used. */
         fun frequencyWeighted(count: Int, seed: Long, top: Int = 20_000): List<String> {
             val n = minOf(top, lex.size)
@@ -162,7 +168,61 @@ class DecoderAccuracyTest {
         assertEquals("don't", res.first())
     }
 
-    /** Grid search helper: ./gradlew :app:testDebugUnitTest --tests '*DecoderAccuracyTest.tune' -Dtune=true -i */
+    /**
+     * The one-row layout: only left-right position counts, so it reads less than the others.
+     * Simulated aim is as sloppy as on the other layouts (0.28 key widths), so these numbers
+     * are a floor; aiming at small letters is likely more careful.
+     */
+    @Test
+    fun oneRowLayouts() {
+        val dec = GestureDecoder(lex)
+        val cases = listOf(
+            Triple("two thumbs, one row, split", rowSplitGeo, true),
+            Triple("one finger, one row, full", rowFullGeo, false),
+            Triple("two thumbs, one row, full", rowFullGeo, true),
+        )
+        val floors = listOf(0.72, 0.58, 0.70)
+        for ((i, c) in cases.withIndex()) {
+            val (name, geo, sided) = c
+            val freq = evaluate(dec, geo, frequencyWeighted(400, 41), sided, seed = 42)
+            val unif = evaluate(dec, geo, uniform(400, 43), sided, seed = 44)
+            println("$name, frequency-weighted: $freq")
+            println("$name, uniform top-10k:    $unif")
+            assertTrue("$name: frequency-weighted top-1 $freq", freq.top1 >= floors[i])
+        }
+    }
+
+    /** Swipes on the one-row layout ignore up-down movement: the same path anywhere on the row is the same word. */
+    @Test
+    fun oneRowIgnoresHeight() {
+        val dec = GestureDecoder(lex)
+        val strokes = GestureSimulator(rowFullGeo, 5).apply { posSd = 0.1 }.oneFinger("hello")
+        val shifted = strokes.map { s -> Stroke(s.xs, FloatArray(s.size) { s.ys[it] + 0.3f * (it % 3 - 1) }, s.ts) }
+        val a = dec.decode(strokes, rowFullGeo, 3).map { it.entry.display }
+        val b = dec.decode(shifted, rowFullGeo, 3).map { it.entry.display }
+        assertEquals("hello", a.first())
+        assertEquals(a, b)
+    }
+
+    @Test
+    fun oneRowTapCorrection() {
+        val tc = TapCorrector(lex)
+        val sim = GestureSimulator(rowFullGeo, 11)
+        var ok = 0
+        val words = frequencyWeighted(400, 12).filter { it.length >= 3 && "'" !in it }
+        for (w in words) {
+            val (xs, ys) = sim.taps(w, 0.2)
+            if (tc.correct(xs, ys, rowFullGeo, 3).firstOrNull()?.entry?.display == w) ok++
+        }
+        val acc = ok.toDouble() / words.size
+        println("one-row tap correction top-1: %.1f%%".format(acc * 100))
+        assertTrue(acc >= 0.92)
+    }
+
+    /**
+     * Grid search helper: ./gradlew :app:testDebugUnitTest --tests '*DecoderAccuracyTest.tune' -Dtune=true -i
+     * (add -Drow=true for the one-row layouts).
+     */
     @Test
     fun tune() {
         assumeTrue(System.getProperty("tune") == "true")
@@ -192,8 +252,10 @@ class DecoderAccuracyTest {
                     "df" -> dec.params.driftFixed = f
                 }
             }
-            val s2 = evaluate(dec, splitGeo, words, true, 23)
-            val s1 = evaluate(dec, fullGeo, words, false, 24)
+            // -Drow=true: the one-row layouts instead.
+            val row = System.getProperty("row") == "true"
+            val s2 = evaluate(dec, if (row) rowSplitGeo else splitGeo, words, true, 23)
+            val s1 = evaluate(dec, if (row) rowFullGeo else fullGeo, words, false, 24)
             println("$cfg  two-thumb: $s2   one-finger: $s1")
         }
     }
