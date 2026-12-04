@@ -222,6 +222,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         var longFired = false
         var deleteMode = false
         var deleteWords = 0
+        var deleteFired = false
         var lastX = x0
         var lastY = y0
         val side: Int get() = if (isLetter) KeyGeometry.SIDE[key.code - 'a'.code] else 0
@@ -311,10 +312,9 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             if (key.spec.popup.isNotEmpty()) handler.postDelayed(LongPressPopup(p), longPressMs)
         } else {
             when (key.code) {
-                Codes.DELETE -> {
-                    fire(Codes.DELETE)
-                    handler.postDelayed(RepeatDelete(p), 400)
-                }
+                // Delete waits for the release (or the hold to repeat), so sliding left and back
+                // deletes nothing.
+                Codes.DELETE -> handler.postDelayed(RepeatDelete(p), 400)
                 Codes.SHIFT -> listener.onKey(Codes.SHIFT)
                 Codes.SPACE -> handler.postDelayed(LongPress(p), 450)
                 ','.code -> handler.postDelayed(LongPress(p), longPressMs)
@@ -392,7 +392,8 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             }
         } else if (!p.cancelled && !p.longFired && !p.cursorMode) {
             when (p.key.code) {
-                Codes.DELETE, Codes.SHIFT -> {}
+                Codes.DELETE -> if (!p.deleteFired) fire(Codes.DELETE)
+                Codes.SHIFT -> {}
                 else -> fire(p.key.code)
             }
         }
@@ -458,6 +459,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         override fun run() {
             if (pointers[p.id] !== p || p.cancelled || p.deleteMode) return
             haptics.repeat()
+            p.deleteFired = true
             fire(Codes.DELETE)
             handler.postDelayed(this, 50)
         }
