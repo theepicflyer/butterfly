@@ -766,6 +766,6 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         const val CURSOR_STEP_DP = 16f
         const val DELETE_STEP_DP = 48f
         /** One-row letters: how far a top- or bottom-row letter is moved off the middle, in strip heights. */
-        const val ROW_STAGGER = 0.09f
+        const val ROW_STAGGER = 0.2f
     }
 }

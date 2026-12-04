@@ -330,13 +330,14 @@ class KeyboardViewTest {
         for (stagger in listOf(true, false)) {
             val m = KeyboardModel.place(Page.LETTERS, true, 2076f, 140f, 0.34f, 8f, 0f, 0f, stagger = stagger)
             fun left(c: Char) = m.keys.single { it.code == c.code }.left
-            val step = if (stagger) 0.5f else 0f
-            // The left A row steps a quarter key more than the right H row.
-            assertEquals(if (stagger) 0.75f else 0f, (left('a') - left('q')) / m.keyW, 1e-3f)
-            assertEquals(step, (left('h') - left('y')) / m.keyW, 1e-3f)
-            // A 1.5-wide shift when staggered, so Z is a whole key right of A.
-            assertEquals(1f + step, (left('z') - left('q')) / m.keyW, 1e-3f)
-            assertEquals(left('y'), left('b'), 1e-3f)
+            val inset = if (stagger) 0.75f else 0f
+            assertEquals(inset, (left('a') - left('q')) / m.keyW, 1e-3f)
+            assertEquals(inset, (left('h') - left('y')) / m.keyW, 1e-3f)
+            // A 1.5-wide shift when staggered.
+            assertEquals(if (stagger) 1.5f else 1f, (left('z') - left('q')) / m.keyW, 1e-3f)
+            // B under H, M under K, as on a normal keyboard.
+            assertEquals(left('h'), left('b'), 1e-3f)
+            assertEquals(left('k'), left('m'), 1e-3f)
             assertTrue(m.keys.none { it.code == '\''.code })
             // ?123 as wide as enter, both spaces the same width.
             fun width(code: Int) = m.keys.filter { it.code == code }.map { (it.right - it.left) / m.keyW }

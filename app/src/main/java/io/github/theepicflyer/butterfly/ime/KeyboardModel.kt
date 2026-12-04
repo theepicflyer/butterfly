@@ -177,8 +177,8 @@ object Layouts {
 
     private fun buildSplit(page: Page, numberRow: Boolean, emojiKey: Boolean, stagger: Boolean): List<KeySpec> {
         val step = if (stagger) 0.5f else 0f
-        // The left A row steps a quarter key further than the right H row.
-        val leftStep = if (stagger) 0.75f else 0f
+        // The second rows (A, H) and the right third row (B) start this far in.
+        val inset = if (stagger) 0.75f else 0f
         val out = ArrayList<KeySpec>()
         val top = if (numberRow && page == Page.LETTERS) 1 else 0
         fun l(y: Int) = RowBuilder(0, (y + top).toFloat())
@@ -190,17 +190,19 @@ object Layouts {
         val rows: List<RowBuilder> = when (page) {
             Page.LETTERS -> listOf(
                 // Staggered: each row right of the one above, as on a normal keyboard: A three
-                // quarters of a key, Z a whole key right of Q behind a 1.5-wide shift.
+                // quarters of a key right of Q, Z a key and a half behind a 1.5-wide shift.
                 l(0).chars("q w e r t"),
-                l(1).skip(leftStep).chars("a s d f g"),
+                l(1).skip(inset).chars("a s d f g"),
                 l(2).key("shift", Codes.SHIFT, 1f + step).chars("z x c v"),
                 // ?123 as wide as enter, and the two spaces the same width.
                 l(3).key("?123", Codes.SYMBOLS, BOTTOM_SIDE).key(",").apply {
                     if (emojiKey) key("emoji", Codes.EMOJI).key("space", Codes.SPACE, BOTTOM_SPACE - 1f) else key("space", Codes.SPACE, BOTTOM_SPACE)
                 },
                 r(0).chars("y u i o p"),
-                r(1).skip(step).chars("h j k l"),
-                r(2).chars("b n m").key("del", Codes.DELETE, 2f),
+                // Right: H as far in as A, and B under H (N under J, M under K) as on a normal
+                // keyboard; delete takes what is left.
+                r(1).skip(inset).chars("h j k l"),
+                r(2).skip(inset).chars("b n m").key("del", Codes.DELETE, SPLIT_UNITS - inset - 3f),
                 rightBottom(r(3)),
             )
             Page.SYMBOLS -> listOf(
