@@ -15,7 +15,9 @@ import java.util.concurrent.Executors
  * decoder test (`app/src/test/recordings/`).
  *
  * Every swipe is one word of the phrase, in order, whatever it was decoded as: the label is
- * the word at [word], and each swipe moves [word] on. Deleting the swiped word moves it back.
+ * the word at [word], and each swipe moves [word] on. So does a tapped word (not saved: two
+ * thumbs often tap short words like "of" or "the" without sliding). Deleting the word moves
+ * it back.
  * The screen and the keyboard share a process, so this is plain state, used on the main thread.
  *
  * Same format as [SwipeLog] (without "time" and the outcome fields), plus "label" and "phrase".

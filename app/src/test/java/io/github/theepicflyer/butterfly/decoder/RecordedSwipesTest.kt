@@ -45,11 +45,13 @@ class RecordedSwipesTest {
 
     companion object {
         /**
-         * Just below the combined score. `collected-2026-12-04.jsonl` (137 swipes, 80 folded and
-         * 57 split, mostly two thumbs) scores 76.6%. Its labels for "our flight leaves early in
-         * the morning" were moved one word on by hand: the screen then counted words in the field,
-         * and unfolding mid-phrase lost one. Labels now come from counting swipes.
+         * Just below the combined score, 78.8% of 156. `collected-2026-12-04.jsonl` (137 swipes,
+         * 80 folded and 57 split, mostly two thumbs) scores 76.6%; `-2` (19 swipes) 94.7%.
+         * Some labels in both were moved by hand to the word actually swiped. In the first, the
+         * screen counted words in the field, and unfolding mid-phrase lost one. In the second, it
+         * counted only swipes, so words tapped with two thumbs ("the", "is", "of") were missed.
+         * Now swipes and tapped words both count.
          */
-        const val MIN_TOP1 = 0.76
+        const val MIN_TOP1 = 0.78
     }
 }
