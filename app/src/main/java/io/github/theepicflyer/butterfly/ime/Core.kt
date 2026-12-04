@@ -62,6 +62,7 @@ class Prefs(context: Context) {
         const val LONG_PRESS_MS = "long_press_ms"
         const val EMOJI_KEY = "emoji_key"
         const val RECENT_EMOJI = "recent_emoji"
+        const val COLLECT_POS = "collect_pos" // next phrase on the collection screen
     }
 }
 

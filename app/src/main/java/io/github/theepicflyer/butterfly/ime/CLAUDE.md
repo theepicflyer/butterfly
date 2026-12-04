@@ -11,6 +11,7 @@ Plain Android Views (no Compose here). Built in `ButterflyIME.onCreateInputView`
 - `KeyboardTheme.kt`: Material You colors for light/dark, a fixed palette for private fields, `Privacy` and `PrivacyIcon`.
 - `Core.kt`: `Prefs` (SharedPreferences keys) and `Core` (dictionary, decoders, learned words; shared with the settings screen).
 - `SwipeLog.kt`: opt-in swipe recording (JSON lines, no-backup storage).
+- `CollectLog.kt`: swipes made on the collection screen (`CollectActivity`), each with its intended word. The activity and the IME share a process, so `CollectLog.phrase` is plain in-process state; the IME only uses it when `EditorInfo.packageName` is our own package. The label is the phrase word at index "words before the cursor", so it relies on the previous swiped word (still composing) counting as written.
 - `KeyStyle.kt`: `KeyFont` (the bundled rounded Google Sans Flex, cached per weight and optical size) and `KeyIcon` (a tinted `res/drawable/key_*.xml`). All three views draw text with `KeyFont`.
 - `EmojiPanel.kt`, `Haptics.kt`.
 

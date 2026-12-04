@@ -317,6 +317,61 @@ class EditingTest {
         latch.await(5, TimeUnit.SECONDS)
     }
 
+    private fun waitForCollected() {
+        val latch = CountDownLatch(1)
+        CollectLog.afterWrites { latch.countDown() }
+        latch.await(5, TimeUnit.SECONDS)
+    }
+
+    @Test
+    fun collectionScreenLabelsEachSwipe() {
+        val file = CollectLog.file(ime)
+        CollectLog.delete(ime)
+        waitForCollected()
+        val info = ime.info!!
+        try {
+            // Our own field, but no phrase on screen: nothing saved.
+            info.packageName = ime.packageName
+            ime.onStartInputView(info, false)
+            swipe("hello")
+            waitForCollected()
+            assertFalse(file.exists())
+            edit.setText("")
+
+            // A phrase on screen, but another app's field: nothing saved.
+            CollectLog.phrase = "the kids are asleep"
+            info.packageName = "com.example.other"
+            ime.onStartInputView(info, false)
+            swipe("hello")
+            waitForCollected()
+            assertFalse(file.exists())
+            edit.setText("")
+
+            info.packageName = ime.packageName
+            ime.onStartInputView(info, false)
+            swipe("the")
+            swipe("kids")
+            ime.onKey(Codes.DELETE) // deleted and swiped again: the same word
+            swipe("kids")
+            swipe("are")
+            swipe("asleep")
+            swipe("now") // past the end of the phrase
+            waitForCollected()
+            val recs = file.readLines().map { JSONObject(it) }
+            assertEquals(
+                listOf("the", "kids", "kids", "are", "asleep", null),
+                recs.map { if (it.isNull("label")) null else it.getString("label") },
+            )
+            assertTrue(recs.all { it.getString("phrase") == "the kids are asleep" })
+            assertEquals(26, recs[0].getJSONArray("keys").length())
+            assertTrue(recs[0].getJSONArray("cand").length() >= 1)
+        } finally {
+            CollectLog.phrase = null
+            CollectLog.delete(ime)
+            waitForCollected()
+        }
+    }
+
     @Test
     fun tappedLetterAfterSwipeStartsNewWord() {
         swipe("good")

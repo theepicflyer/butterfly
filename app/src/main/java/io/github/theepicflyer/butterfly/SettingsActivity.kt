@@ -464,6 +464,12 @@ class SettingsActivity : ComponentActivity() {
                     enabled = recordedCount > 0,
                 ) { Text("Save…") }
             }
+            ActionRow(
+                "Collect test swipes",
+                "Swipe ready-made phrases. Each swipe is saved with the word it was meant to be, so it can test the " +
+                    "decoder. Nothing you write yourself is saved.",
+                destructive = false,
+            ) { startActivity(Intent(this@SettingsActivity, CollectActivity::class.java)) }
         }
         if (confirm) {
             AlertDialog(
@@ -558,14 +564,18 @@ class SettingsActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun ActionRow(title: String, summary: String, onClick: () -> Unit) {
+    private fun ActionRow(title: String, summary: String, destructive: Boolean = true, onClick: () -> Unit) {
         Column(
             Modifier
                 .fillMaxWidth()
                 .clickable(onClick = onClick)
                 .padding(horizontal = 20.dp, vertical = 12.dp),
         ) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.error)
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+            )
             Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }

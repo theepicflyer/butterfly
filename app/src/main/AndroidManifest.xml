@@ -34,5 +34,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".CollectActivity"
+            android:exported="false"
+            android:label="Collect test swipes"
+            android:theme="@style/Theme.Butterfly"
+            android:windowSoftInputMode="adjustResize|stateVisible" />
     </application>
 </manifest>

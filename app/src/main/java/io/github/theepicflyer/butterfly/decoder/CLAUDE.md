@@ -11,11 +11,12 @@ Pure Kotlin, no Android dependencies, so it runs fast in JVM unit tests. Coordin
 
 ## Changing the decoder
 
-- Measure before and after with `DecoderAccuracyTest` (simulated noisy swipes from `GestureSimulator`). The README accuracy table comes from it; update the table if the numbers move.
+- `RecordedSwipesTest` re-decodes the real swipes in `app/src/test/recordings/` on every test run and fails below `MIN_TOP1`. It's the main guard: real thumbs cross the middle, drift and mistime in ways the simulator doesn't. Each line has a `label` (the intended word, or null to skip). Check in only files from the collection screen (Settings → Collect test swipes, `CollectActivity`): they're labeled from the prompted phrase and hold nothing personal. The repo is public, so everyday recordings stay out. To add one: drop it in the folder and reset `MIN_TOP1` to just below the new combined score. The folder is empty until the first collected file arrives, and the test is skipped until then.
+- Also measure with `DecoderAccuracyTest` (simulated noisy swipes from `GestureSimulator`). The README accuracy table comes from it; update the table if the numbers move.
 - Grid search over `Params`: `./gradlew :app:testDebugUnitTest --tests '*DecoderAccuracyTest.tune' -Dtune=true -Dgrid='sigma=0.3;lm=1.2|sigma=0.4' -i`. The `tune`, breakdown, timing and retrace helpers are skipped unless `-Dtune=true`.
-- Real swipes: `ReplayTest` re-decodes a recording exported from the settings screen (`-Dreplay=/path/to/butterfly-swipes.jsonl`). Prefer real recordings over the simulator when they're available.
+- Real swipes with other settings: `ReplayTest` re-decodes a recording file or folder (`-Dreplay=/path/to/butterfly-swipes.jsonl`, or `-Dreplay=src/test/recordings` for the checked-in ones; relative paths start at `app/`) and takes `-Dgrid` like the tuner. Prefer real recordings over the simulator.
 - `ReplayTest -Dexplain='37:currency,chevy;90:chou'` prints each word's spatial cost, timing, and which stroke typed each letter, for recorded swipes by line number (or the `idx` field).
-- Replay labels are noisy: for `deleted`, "retyped" is just the next word written within 30 s, which may be unrelated (a failed "the" was labeled "around"). Look at the stroke paths and relabel before trusting a replay number.
+- Unlabeled recordings are noisy: for `deleted`, "retyped" is just the next word written within 30 s, which may be unrelated (a failed "the" was labeled "around"). That's why checked-in recordings carry a `label`.
 - Decoding should stay a few ms per word on a desktop JVM.
 
 ## What real swipes showed (Dec 2026 recording, folded, 200 swipes)

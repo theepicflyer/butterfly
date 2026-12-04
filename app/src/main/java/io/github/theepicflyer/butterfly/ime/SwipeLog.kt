@@ -54,23 +54,7 @@ object SwipeLog {
     fun gesture(strokes: List<Stroke>, geometry: KeyGeometry, split: Boolean, candidates: List<String>) {
         if (candidates.isEmpty() || strokes.isEmpty()) return
         finishCurrent()
-        val t0 = strokes.minOf { it.startTime }
-        val json = JSONObject()
-            .put("v", 1)
-            .put("time", System.currentTimeMillis())
-            .put("split", split)
-            .put("keys", JSONArray().apply {
-                for (i in 0 until 26) put(JSONArray().put(r(geometry.cx[i])).put(r(geometry.cy[i])))
-            })
-            .put("strokes", JSONArray().apply {
-                for (s in strokes) {
-                    put(JSONObject()
-                        .put("x", JSONArray().apply { s.xs.forEach { put(r(it)) } })
-                        .put("y", JSONArray().apply { s.ys.forEach { put(r(it)) } })
-                        .put("t", JSONArray().apply { s.ts.forEach { put(it - t0) } }))
-                }
-            })
-            .put("cand", JSONArray(candidates))
+        val json = swipeJson(strokes, geometry, split, candidates).put("time", System.currentTimeMillis())
         val rec = Rec(json, candidates[0])
         val now = SystemClock.uptimeMillis()
         rec.replaces = awaiting.filter { now - it.deletedAt < RETYPE_WINDOW_MS }
@@ -175,6 +159,26 @@ object SwipeLog {
                 Log.w(TAG, "could not write swipe recording", e)
             }
         }
+    }
+
+    /** One swiped word: layout, key centers, strokes (ms from the first touch) and candidates shown. */
+    fun swipeJson(strokes: List<Stroke>, geometry: KeyGeometry, split: Boolean, candidates: List<String>): JSONObject {
+        val t0 = strokes.minOf { it.startTime }
+        return JSONObject()
+            .put("v", 1)
+            .put("split", split)
+            .put("keys", JSONArray().apply {
+                for (i in 0 until 26) put(JSONArray().put(r(geometry.cx[i])).put(r(geometry.cy[i])))
+            })
+            .put("strokes", JSONArray().apply {
+                for (s in strokes) {
+                    put(JSONObject()
+                        .put("x", JSONArray().apply { s.xs.forEach { put(r(it)) } })
+                        .put("y", JSONArray().apply { s.ys.forEach { put(r(it)) } })
+                        .put("t", JSONArray().apply { s.ts.forEach { put(it - t0) } }))
+                }
+            })
+            .put("cand", JSONArray(candidates))
     }
 
     private fun r(v: Float): Double = Math.round(v * 1000.0) / 1000.0
