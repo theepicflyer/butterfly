@@ -14,8 +14,8 @@ To give the app more of the screen, the letters can collapse into a single row (
 
 1. Download `butterfly-<version>.apk` from the latest release (**Releases** on the repo page) and open it on the phone. Allow installs from that app if Android asks. Builds of open pull requests are under the **Actions** tab (artifact `butterfly-apk`).
 2. Open **Butterfly** from the app drawer.
-3. Tap **Turn on Butterfly**, enable it, then come back and tap **Switch to Butterfly**.
-4. Try it in the test box on the same screen.
+3. Tap **Turn on**, enable Butterfly, then come back and tap **Switch**. The card goes away once Butterfly is your keyboard.
+4. Swipe through the short animated intro (it moves to **How to swipe** at the bottom once done or skipped), and try it in the test box on the same screen.
 
 Every build is signed with the same key (`keystore/debug.keystore`), so a newer APK installs over an older one.
 
@@ -41,11 +41,13 @@ A release is published automatically when a change that bumps `versionName` in `
 
 ![Incognito field](docs/keyboard-incognito.png)
 
-Left half: `q w e r t / a s d f g / z x c v`. Right half: `y u i o p / h j k l / b n m`. Rows are staggered as on a regular keyboard: A half a key right of Q, Z a whole key right of A behind a wide shift key (turn off "Stagger split rows" to line them up). The halves sit a little in from the screen edges ("Space at the screen edges"). Apostrophe is on the symbols page and on hold-period.
+Left half: `q w e r t / a s d f g / z x c v`. Right half: `y u i o p / h j k l / b n m`. Rows are staggered as on a regular keyboard: A and H three quarters of a key in, Z behind a wide shift key, and B N M next to an equally wide backspace (turn off "Stagger split rows" to line them up). ?123 and enter are the same width, and so are the two space bars. The halves sit a little in from the screen edges ("Split edge margin"). Apostrophe is on the symbols page and on hold-period; turn on "Apostrophe key" for one next to L (the H row then steps in only half a key).
+
+![Unfolded with the apostrophe key](docs/keyboard-apostrophe.png)
 
 ## One-row letters
 
-Tap the arrows at the right end of the suggestion bar to put all the letters in one row, and again to bring the rows back. The keyboard is then about half as tall. It stays the way you left it, folded and unfolded (also a switch in settings).
+Tap the arrows at the right end of the suggestion bar to put all the letters in one row, and again to bring the rows back; the keys slide into place. The keyboard is then about two thirds as tall. It stays the way you left it, folded and unfolded (also a switch in settings). "One-row height" sets how tall the row is (165% of a key row by default); the letters' up-and-down offset grows with it. Unfolded, the row sits a little further in from the screen edges.
 
 ![Folded, one row](docs/keyboard-onerow-folded.png)
 
@@ -59,13 +61,13 @@ Tap the arrows at the right end of the suggestion bar to put all the letters in 
 
 ## Settings
 
-One-row letters, number row, emoji key (off: hold comma for emoji), long-press symbol hints, popup on key press, long-press delay, auto-capitalization (follows each app's sentence-caps setting; also "i" → "I"), double-space period, split mode (auto when the screen is at least 600 dp wide, always, or never), width of each half, space between each half and the screen edge, staggered or aligned split rows, key height, how long both thumbs may be up mid-word, vibration strength (off, light, medium, strong), feeling the swipe as it moves, a double tick when a swiped word is recognized, swipe trails, autocorrect, offensive-word filter, and word learning. Words you type twice that aren't in the dictionary are learned; names you capitalize twice stay capitalized.
+Split mode (auto when the screen is at least 600 dp wide, always, or never), one-row letters, one-row height, key height, split width, split edge margin, staggered or aligned split rows, how long both thumbs may be up mid-word, number row, emoji key (off: hold comma for emoji), apostrophe key (split), symbol hints, key popup, long-press delay, auto-capitalization (follows each app's sentence-caps setting; also "i" → "I"), double-space period, vibration strength (off, light, medium, strong), feeling the swipe as it moves, a double tick when a swiped word is recognized, swipe trails, autocorrect, offensive-word filter, and word learning. Sliders apply as you drag, so with the keyboard open over the test box you see sizes change live. Words you type twice that aren't in the dictionary are learned; names you capitalize twice stay capitalized.
 
 ## Privacy and swipe recording
 
 Butterfly has no internet permission. It stores only the learned-words file and, if you use them, a swipe recording and collected test swipes.
 
-"Record swipes on this phone" (off by default) shows a red dot on the left of the suggestion bar while it's on, and saves each swiped word to app storage that is excluded from backups: the stroke points, the key positions, the candidates shown, and the outcome (`kept`, `picked` another suggestion, or `deleted` plus the word written instead within 30 s). Nothing else typed is saved, and password, incognito and no-learning fields are never recorded. "Save recording…" exports it as JSON lines. To measure the decoder against a recording:
+"Record swipes" (off by default) shows a red dot on the left of the suggestion bar while it's on, and saves each swiped word to app storage that is excluded from backups: the stroke points, the key positions, the candidates shown, and the outcome (`kept`, `picked` another suggestion, or `deleted` plus the word written instead within 30 s). Nothing else typed is saved, and password, incognito and no-learning fields are never recorded. "Save recording…" exports it as JSON lines. To measure the decoder against a recording:
 
 ```
 ./gradlew :app:testDebugUnitTest --tests '*ReplayTest*' -Dreplay=/path/to/butterfly-swipes.jsonl -i

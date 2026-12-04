@@ -15,8 +15,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -38,9 +36,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -75,7 +70,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
@@ -84,6 +78,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import io.github.theepicflyer.butterfly.ime.Core
 import io.github.theepicflyer.butterfly.ime.Haptics
 import io.github.theepicflyer.butterfly.ime.Prefs
@@ -205,20 +200,34 @@ class SettingsActivity : ComponentActivity() {
                         .padding(horizontal = 16.dp)
                         .padding(bottom = 32.dp),
                 ) {
-                    Text(
-                        "Two-thumb swipe typing for foldables.",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 4.dp, bottom = 16.dp),
-                    )
+                    var introSeen by remember { mutableStateOf(prefs.introSeen) }
+                    var introOpen by remember { mutableStateOf(false) }
+                    val seen = {
+                        introSeen = true
+                        prefs.sp.edit().putBoolean(Prefs.INTRO_SEEN, true).apply()
+                    }
                     SetupCard()
+                    // First visit: the intro sits up top until it is done or skipped, then moves
+                    // to "How to swipe" at the bottom.
+                    if (!introSeen) IntroCard(onDone = seen)
                     TryIt()
-                    HowTo()
                     LayoutGroup()
                     KeysGroup()
                     FeelGroup()
                     WordsGroup()
                     RecordingGroup()
+                    if (introSeen) {
+                        Group(null) {
+                            ActionRow("How to swipe", null, destructive = false) { introOpen = true }
+                        }
+                    }
+                    if (introOpen) {
+                        Dialog(onDismissRequest = { introOpen = false }) {
+                            Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                                Intro("Done", onDone = { introOpen = false }, modifier = Modifier.padding(20.dp))
+                            }
+                        }
+                    }
                     Text(
                         "Version $version",
                         style = MaterialTheme.typography.labelMedium,
@@ -231,32 +240,14 @@ class SettingsActivity : ComponentActivity() {
         }
     }
 
+    /** Only while Butterfly isn't on or isn't the current keyboard. */
     @Composable
     private fun SetupCard() {
-        if (setup == Setup.SELECTED) {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(Modifier.padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.width(12.dp))
-                    Text(
-                        "Butterfly is your keyboard",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(onClick = ::showKeyboardPicker) { Text("Change") }
-                }
-            }
-            return
-        }
+        if (setup == Setup.SELECTED) return
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.primaryContainer,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
         ) {
             Column(Modifier.padding(20.dp)) {
                 Text(
@@ -266,8 +257,7 @@ class SettingsActivity : ComponentActivity() {
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    if (setup == Setup.OFF) "Turn Butterfly on in your keyboard list, then switch to it."
-                    else "Butterfly is on. Now switch to it.",
+                    if (setup == Setup.OFF) "Turn Butterfly on, then switch to it." else "Now switch to Butterfly.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
@@ -302,30 +292,13 @@ class SettingsActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun HowTo() {
-        var open by remember { mutableStateOf(false) }
-        val turn by animateFloatAsState(if (open) 180f else 0f, label = "chevron")
-        Group(null) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clickable { open = !open }
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("How to swipe with two thumbs", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, modifier = Modifier.rotate(turn))
-            }
-            AnimatedVisibility(open) {
-                Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    for (tip in TIPS) {
-                        Row {
-                            Text("•", color = MaterialTheme.colorScheme.primary, modifier = Modifier.width(16.dp))
-                            Text(tip, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-            }
+    private fun IntroCard(onDone: () -> Unit) {
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Intro("Got it", onDone, Modifier.padding(16.dp))
         }
     }
 
@@ -342,39 +315,20 @@ class SettingsActivity : ComponentActivity() {
             }
             Hint(
                 when (mode) {
-                    "auto" -> "Split in half when unfolded, one piece when folded."
-                    "split" -> "Always split in half."
+                    "auto" -> "Split when unfolded."
+                    "split" -> "Always split."
                     else -> "Never split."
                 },
             )
-            SwitchRow(
-                "One-row letters",
-                "All letters in one row, in QWERTY's columns (q a z, w s x, …): a shorter keyboard. " +
-                    "The arrows at the right of the suggestion bar switch it on the fly.",
-                Prefs.ONE_ROW,
-                prefs.oneRow,
-            )
-            SliderRow(
-                "One-row letter height",
-                "Height of the one-row letters, compared with a regular row of keys.",
-                prefs.oneRowHeight, 100..250, 5, "%", Prefs.ONE_ROW_HEIGHT,
-            )
-            SliderRow("Width of each half", null, prefs.splitWidth, 25..45, 1, "%", Prefs.SPLIT_WIDTH)
-            SliderRow(
-                "Space at the screen edges",
-                "Between each half and the side of the screen.",
-                prefs.splitEdge, 0..40, 1, " dp", Prefs.SPLIT_EDGE,
-            )
-            SwitchRow(
-                "Stagger split rows",
-                "Each row half a key right of the one above, like a regular keyboard. Off: rows line up.",
-                Prefs.SPLIT_STAGGER,
-                prefs.splitStagger,
-            )
+            SwitchRow("One-row letters", "Also on the suggestion bar.", Prefs.ONE_ROW, prefs.oneRow)
+            SliderRow("One-row height", null, prefs.oneRowHeight, 100..250, 5, "%", Prefs.ONE_ROW_HEIGHT)
             SliderRow("Key height", null, prefs.keyHeight, 40..72, 1, " dp", Prefs.KEY_HEIGHT)
+            SliderRow("Split width", null, prefs.splitWidth, 25..45, 1, "%", Prefs.SPLIT_WIDTH)
+            SliderRow("Split edge margin", null, prefs.splitEdge, 0..40, 1, " dp", Prefs.SPLIT_EDGE)
+            SwitchRow("Stagger split rows", "Offset rows like a regular keyboard.", Prefs.SPLIT_STAGGER, prefs.splitStagger)
             SliderRow(
-                "Pause allowed inside a word",
-                "How long both thumbs may be off the screen before the word ends.",
+                "Pause inside a word",
+                "How long both thumbs can lift mid-word.",
                 prefs.graceMs, 0..300, 10, " ms", Prefs.GRACE_MS,
             )
         }
@@ -383,15 +337,11 @@ class SettingsActivity : ComponentActivity() {
     @Composable
     private fun KeysGroup() {
         Group("Keys") {
-            SwitchRow("Number row", "A row of digits above the letters.", Prefs.NUMBER_ROW, prefs.numberRow)
-            SwitchRow(
-                "Emoji key",
-                "A ☺ key next to the space bar. When off, hold comma for emoji.",
-                Prefs.EMOJI_KEY,
-                prefs.emojiKey,
-            )
-            SwitchRow("Long-press for symbols", "Show the symbol each letter types when held.", Prefs.SYMBOL_HINTS, prefs.symbolHints)
-            SwitchRow("Popup on key press", "Show the letter above your finger.", Prefs.KEY_PREVIEW, prefs.keyPreview)
+            SwitchRow("Number row", null, Prefs.NUMBER_ROW, prefs.numberRow)
+            SwitchRow("Emoji key", "Otherwise, hold comma.", Prefs.EMOJI_KEY, prefs.emojiKey)
+            SwitchRow("Apostrophe key", "Next to L, when split.", Prefs.APOSTROPHE_KEY, prefs.apostropheKey)
+            SwitchRow("Symbol hints", "Show what holding a key types.", Prefs.SYMBOL_HINTS, prefs.symbolHints)
+            SwitchRow("Key popup", "Show the letter above your finger.", Prefs.KEY_PREVIEW, prefs.keyPreview)
             SliderRow("Long-press delay", null, prefs.longPressMs, 100..700, 10, " ms", Prefs.LONG_PRESS_MS)
         }
     }
@@ -409,15 +359,10 @@ class SettingsActivity : ComponentActivity() {
                 haptics.strength = it
                 haptics.keyDown()
             }
-            Hint("Nothing? Check Settings › Sound & vibration › Vibration & haptics › Touch feedback.")
-            SwitchRow(
-                "Feel the swipe",
-                "Soft ticks as your thumb passes keys (quicker when you move faster), a firmer tick at corners and a click where you turn back.",
-                Prefs.SWIPE_FEEL,
-                prefs.swipeFeel,
-            )
-            SwitchRow("Double tick after a swiped word", "A light confirmation that the word was read.", Prefs.WORD_TICK, prefs.wordTick)
-            SwitchRow("Swipe trails", "Show the path each thumb draws.", Prefs.TRAILS, prefs.trails)
+            Hint("Nothing? Turn on Touch feedback in system settings.")
+            SwitchRow("Feel the swipe", "Ticks as you pass keys and corners.", Prefs.SWIPE_FEEL, prefs.swipeFeel)
+            SwitchRow("Word tick", "A light buzz when a swipe is read.", Prefs.WORD_TICK, prefs.wordTick)
+            SwitchRow("Swipe trails", "Show each thumb's path.", Prefs.TRAILS, prefs.trails)
         }
     }
 
@@ -425,12 +370,12 @@ class SettingsActivity : ComponentActivity() {
     private fun WordsGroup() {
         var confirm by remember { mutableStateOf(false) }
         Group("Words") {
-            SwitchRow("Auto-capitalization", "Capitalize the first word of each sentence, and \"I\".", Prefs.AUTO_CAPS, prefs.autoCaps)
-            SwitchRow("Double-space period", "Two spaces type a period and a space.", Prefs.DOUBLE_SPACE, prefs.doubleSpacePeriod)
+            SwitchRow("Auto-capitalization", null, Prefs.AUTO_CAPS, prefs.autoCaps)
+            SwitchRow("Double-space period", null, Prefs.DOUBLE_SPACE, prefs.doubleSpacePeriod)
             SwitchRow("Autocorrect tapped words", null, Prefs.AUTOCORRECT, prefs.autocorrect)
-            SwitchRow("Block offensive words", "Keep swear words out of swipes and corrections.", Prefs.BLOCK_OFFENSIVE, prefs.blockOffensive)
-            SwitchRow("Learn new words", "Words you type twice are added to the dictionary.", Prefs.LEARN, prefs.learn)
-            ActionRow("Forget learned words", "Clears added words, word counts and removed suggestions.") { confirm = true }
+            SwitchRow("Block offensive words", null, Prefs.BLOCK_OFFENSIVE, prefs.blockOffensive)
+            SwitchRow("Learn new words", "Words typed twice are added.", Prefs.LEARN, prefs.learn)
+            ActionRow("Forget learned words", "Clears added and removed words.") { confirm = true }
         }
         if (confirm) {
             AlertDialog(
@@ -456,19 +401,7 @@ class SettingsActivity : ComponentActivity() {
             if (uri != null) exportRecording(uri)
         }
         Group("Help improve swiping") {
-            SwitchRow(
-                "Record swipes on this phone",
-                "Off unless you turn it on.",
-                Prefs.RECORD_SWIPES,
-                prefs.recordSwipes,
-            )
-            Hint(
-                "While it's on, a red dot shows on the left of the suggestion bar. " +
-                    "Saves each swiped word: the path your thumbs drew, the suggestions shown, and whether you kept it, " +
-                    "picked another, or deleted it and wrote something else (that word too). Nothing else you type is " +
-                    "saved. Password, incognito and no-learning fields are skipped. Butterfly has no internet access; " +
-                    "the file only leaves the phone if you save and share it.",
-            )
+            SwitchRow("Record swipes", "Only swipes, only on this phone.", Prefs.RECORD_SWIPES, prefs.recordSwipes)
             Row(
                 Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -489,12 +422,9 @@ class SettingsActivity : ComponentActivity() {
                     enabled = recordedCount > 0,
                 ) { Text("Save…") }
             }
-            ActionRow(
-                "Collect test swipes",
-                "Swipe ready-made phrases. Each swipe is saved with the word it was meant to be, so it can test the " +
-                    "decoder. Nothing you write yourself is saved.",
-                destructive = false,
-            ) { startActivity(Intent(this@SettingsActivity, CollectActivity::class.java)) }
+            ActionRow("Collect test swipes", "Swipe set phrases to test the decoder.", destructive = false) {
+                startActivity(Intent(this@SettingsActivity, CollectActivity::class.java))
+            }
         }
         if (confirm) {
             AlertDialog(
@@ -595,7 +525,7 @@ class SettingsActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun ActionRow(title: String, summary: String, destructive: Boolean = true, onClick: () -> Unit) {
+    private fun ActionRow(title: String, summary: String?, destructive: Boolean = true, onClick: () -> Unit) {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -607,7 +537,9 @@ class SettingsActivity : ComponentActivity() {
                 style = MaterialTheme.typography.bodyLarge,
                 color = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
             )
-            Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (summary != null) {
+                Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 
@@ -638,23 +570,6 @@ class SettingsActivity : ComponentActivity() {
                 valueRange = range.first.toFloat()..range.last.toFloat(),
             )
         }
-    }
-
-    private companion object {
-        val TIPS = listOf(
-            "Each thumb traces only the letters on its own half, in order. For \"the\": left thumb lands on T, right thumb taps H, left thumb slides to E.",
-            "Which thumb reaches its next letter first decides the order, so \"from\" and \"form\" come out right.",
-            "The word ends when both thumbs are off the screen. A space is added for you.",
-            "A thumb can rest on a key while the other one works (\"see\", \"people\").",
-            "Folded, it is a normal keyboard: swipe with one finger, or with two thumbs.",
-            "Tap a suggestion to swap the word; long-press it to never see it again.",
-            "Backspace right after a swipe deletes the whole word.",
-            "Hold a key for the symbol in its corner and accented letters; slide to pick one.",
-            "Slide left from backspace to delete whole words.",
-            "Hold comma for emoji, or turn on the emoji key below.",
-            "Slide on the space bar to move the cursor; long-press it to switch keyboards. The gear above the keys opens these settings.",
-            "In password and incognito fields the keyboard turns dark gray with a lock or incognito icon. Nothing typed there is learned or recorded.",
-        )
     }
 }
 

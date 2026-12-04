@@ -19,7 +19,7 @@ Two-thumb swipe keyboard (Android IME) for foldables, built for the Pixel 10 Pro
 
 - Needs JDK 17+ and Android SDK platform 36 (`local.properties` → `/opt/android-sdk` in the cloud environment).
 - Maven Central (`repo.maven.apache.org`) sometimes returns 429 in cloud sessions. The environment's setup script installs `~/.gradle/init.d/maven-mirror.gradle`, which tries Google's mirror first. It only covers dependencies, not Gradle plugins: if plugin resolution gets 429s, pass another init script with `-I` that adds the same mirror to `pluginManagement` in `beforeSettings` (and to `dependencyResolutionManagement` if the installed one is missing). The mirror is `https://maven-central.storage-download.googleapis.com/maven2`.
-- Robolectric screenshot tests write PNGs to `app/build/screenshots/`. Look at them after UI changes. The README images in `docs/` are copies: `keyboard-unfolded.png`, `keyboard-folded.png`, `keyboard-popup.png` (from `keyboard-unfolded-popup.png`), `keyboard-incognito.png` (from `keyboard-unfolded-incognito.png`), `emoji-unfolded.png`, `keyboard-onerow-folded.png` and `keyboard-onerow-unfolded.png` (from `keyboard-folded-onerow.png` and `keyboard-unfolded-onerow.png`).
+- Robolectric screenshot tests write PNGs to `app/build/screenshots/`. Look at them after UI changes. The README images in `docs/` are copies: `keyboard-unfolded.png`, `keyboard-folded.png`, `keyboard-popup.png` (from `keyboard-unfolded-popup.png`), `keyboard-incognito.png` (from `keyboard-unfolded-incognito.png`), `emoji-unfolded.png`, `keyboard-onerow-folded.png` and `keyboard-onerow-unfolded.png` (from `keyboard-folded-onerow.png` and `keyboard-unfolded-onerow.png`), `keyboard-apostrophe.png` (from `keyboard-unfolded-apostrophe.png`). Animation frames land in `morph-unfolded/`, `morph-folded/` (one-row switch) and `intro-0..2/` (settings intro); `ffmpeg` is installed for turning them into preview videos.
 
 ## Where things are
 
@@ -27,6 +27,6 @@ Dev notes live in CLAUDE.md files next to the code. Read the one for the area yo
 
 - `app/src/main/java/io/github/theepicflyer/butterfly/ime/`: the keyboard service and its views. Notes: `ime/CLAUDE.md`.
 - `app/src/main/java/io/github/theepicflyer/butterfly/decoder/`: swipe and tap decoding. Notes: `decoder/CLAUDE.md`.
-- `app/src/main/java/io/github/theepicflyer/butterfly/SettingsActivity.kt`: settings screen (Compose, Material 3).
+- `app/src/main/java/io/github/theepicflyer/butterfly/SettingsActivity.kt`: settings screen (Compose, Material 3). The owner wants terse copy: a summary is one short line or none. The setup card shows only until Butterfly is enabled and selected. `Intro.kt` is the Pixel-style animated intro (three looping scenes drawn on a Canvas from the real split layout); it sits near the top until finished or skipped (`Prefs.introSeen`), then lives behind "How to swipe" at the bottom. Sliders save on every step so the keyboard, open over "Try it", changes live.
 - `app/src/test/`: Robolectric and decoder tests. Notes: `app/src/test/CLAUDE.md`.
 - `tools/`: dictionary and emoji asset generators. Notes: `tools/CLAUDE.md`.

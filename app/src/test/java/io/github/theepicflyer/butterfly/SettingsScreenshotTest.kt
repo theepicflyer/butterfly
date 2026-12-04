@@ -5,6 +5,13 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Looper
 import android.view.View
+import android.view.ViewGroup
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.ComposeView
+import androidx.test.core.app.ApplicationProvider
+import io.github.theepicflyer.butterfly.ime.Prefs
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -30,7 +37,42 @@ class SettingsScreenshotTest {
     @Config(qualifiers = "w411dp-h915dp-420dpi")
     fun collect() = shoot("collect", CollectActivity::class.java)
 
+    /** After the intro was finished or skipped: it moves to "How to swipe" at the bottom. */
+    @Test
+    fun afterIntro() {
+        Prefs(ApplicationProvider.getApplicationContext()).sp.edit().putBoolean(Prefs.INTRO_SEEN, true).commit()
+        shoot("after-intro")
+    }
+
+    /** Frames of each intro page, for a look at the animation. */
+    @Test
+    @Config(qualifiers = "w411dp-h915dp-420dpi")
+    fun introFrames() {
+        val activity = Robolectric.buildActivity(androidx.activity.ComponentActivity::class.java).setup().get()
+        var page by mutableFloatStateOf(0f)
+        var ms by mutableFloatStateOf(0f)
+        val view = ComposeView(activity).apply {
+            setContent { ButterflyTheme { IntroScene(page.toInt(), ms) } }
+        }
+        activity.setContentView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        for (p in INTRO_PAGES.indices) {
+            val out = File("build/screenshots/intro-$p").apply { deleteRecursively(); mkdirs() }
+            page = p.toFloat()
+            var frame = 0
+            var t = 0f
+            while (t < INTRO_LOOP_MS) {
+                ms = t
+                shadowOf(Looper.getMainLooper()).idle()
+                val bmp = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+                view.draw(Canvas(bmp))
+                File(out, "%03d.png".format(frame++)).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                t += 1000f / 30
+            }
+        }
+    }
+
     private fun shoot(name: String, cls: Class<out Activity> = SettingsActivity::class.java) {
+        introLoops = false
         val activity = Robolectric.buildActivity(cls).setup().get()
         repeat(5) { shadowOf(Looper.getMainLooper()).idle() }
         val root = activity.window.decorView
