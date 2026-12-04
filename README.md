@@ -28,14 +28,17 @@ Every build is signed with the same key (`keystore/debug.keystore`), so a newer 
 - Tap a suggestion to swap the word. Long-press a suggestion to stop it from appearing.
 - Hold a key for the symbol in its corner (digits on the top row, `@#$_&-+()` and `*"':;!?` below) and accented letters; slide to pick. Hold period for more punctuation, and symbol keys for their variants (½, €, ±, «…).
 - Slide left from backspace to select whole words; lift to delete them.
-- The ☺ key opens emoji (recently used first).
-- Slide along the space bar to move the cursor. Long-press space to switch keyboards. Long-press comma (or the gear in the suggestion bar) for settings.
+- Hold comma for emoji (recently used first). Turn on "Emoji key" in settings for a dedicated ☺ key instead; holding comma then opens settings.
+- Slide along the space bar to move the cursor. Long-press space to switch keyboards. The gear in the suggestion bar opens settings.
+- In password fields, and in fields an app marks as incognito (such as a browser's incognito tab), the keyboard turns dark gray and shows a lock or incognito icon. Nothing typed there is learned or recorded, and emoji used there are not added to recents.
+
+![Incognito field](docs/keyboard-incognito.png)
 
 Left half: `q w e r t / a s d f g / z x c v`. Right half: `y u i o p / h j k l / b n m`.
 
 ## Settings
 
-Number row, long-press symbol hints, popup on key press, long-press delay, auto-capitalization (follows each app's sentence-caps setting; also "i" → "I"), double-space period, split mode (auto when the screen is at least 600 dp wide, always, or never), width of each half, key height, how long both thumbs may be up mid-word, vibration strength (off, light, medium, strong) and a double tick when a swiped word is recognized, swipe trails, autocorrect, offensive-word filter, and word learning. Words you type twice that aren't in the dictionary are learned; names you capitalize twice stay capitalized.
+Number row, emoji key (off: hold comma for emoji), long-press symbol hints, popup on key press, long-press delay, auto-capitalization (follows each app's sentence-caps setting; also "i" → "I"), double-space period, split mode (auto when the screen is at least 600 dp wide, always, or never), width of each half, key height, how long both thumbs may be up mid-word, vibration strength (off, light, medium, strong) and a double tick when a swiped word is recognized, swipe trails, autocorrect, offensive-word filter, and word learning. Words you type twice that aren't in the dictionary are learned; names you capitalize twice stay capitalized.
 
 ## Privacy and swipe recording
 

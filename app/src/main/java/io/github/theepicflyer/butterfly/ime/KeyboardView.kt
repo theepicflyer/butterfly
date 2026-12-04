@@ -44,7 +44,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         /** A non-letter key was pressed (also repeats for delete). */
         fun onKey(code: Int)
 
-        /** Long press on space or comma. */
+        /** Long press on space or comma (comma waits [longPressMs]). */
         fun onKeyLongPress(code: Int)
 
         /** Space bar slid left/right by [steps] characters. */
@@ -82,6 +82,14 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
 
     var numberRow = false
         set(value) { if (field != value) { field = value; rebuild() } }
+
+    /** A dedicated emoji key on the letters page. Without it, comma shows that holding it opens emoji. */
+    var emojiKey = false
+        set(value) { if (field != value) { field = value; rebuild() } }
+
+    /** Shown on the space bar, e.g. "Incognito" in private fields. */
+    var spaceLabel: String? = null
+        set(value) { if (field != value) { field = value; invalidate() } }
 
     /** When false (password fields), sliding a finger never makes a swipe. */
     var gesturesEnabled = true
@@ -138,6 +146,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             topPad = 4 * density,
             bottomPad = 4 * density,
             numberRow = numberRow,
+            emojiKey = emojiKey,
         )
         model = m
         return m
@@ -257,7 +266,8 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                     handler.postDelayed(RepeatDelete(p), 400)
                 }
                 Codes.SHIFT -> listener.onKey(Codes.SHIFT)
-                Codes.SPACE, ','.code -> handler.postDelayed(LongPress(p), 450)
+                Codes.SPACE -> handler.postDelayed(LongPress(p), 450)
+                ','.code -> handler.postDelayed(LongPress(p), longPressMs)
                 else -> if (key.spec.popup.isNotEmpty()) handler.postDelayed(LongPressPopup(p), longPressMs)
             }
         }
@@ -472,7 +482,10 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
 
     override fun onDraw(canvas: Canvas) {
         val m = model ?: return
-        canvas.drawColor(theme.background)
+        // Only this view's own area: the parent doesn't clip children (for popups), so
+        // drawColor would paint over the suggestion strip above.
+        keyPaint.color = theme.background
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), keyPaint)
         val gap = 3 * density
         val radius = 8 * density
         val upper = shiftState != 0 || autoCaps
@@ -502,18 +515,26 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                 Codes.SHIFT -> { label = if (shiftState == 2) "⇪" else "⇧"; size = m.keyH * 0.42f }
                 Codes.DELETE -> { label = "⌫"; size = m.keyH * 0.38f }
                 Codes.ENTER -> { label = enterLabel; size = if (enterLabel.length > 1) m.keyH * 0.28f else m.keyH * 0.40f }
-                Codes.SPACE -> label = ""
+                Codes.SPACE -> {
+                    label = spaceLabel ?: ""
+                    size = m.keyH * 0.26f
+                }
                 Codes.SYMBOLS, Codes.LETTERS, Codes.SYMBOLS2 -> { label = k.spec.label; size = m.keyH * 0.28f }
                 else -> label = if (k.spec.isLetter && upper) k.spec.label.uppercase() else k.spec.label
             }
             if (label.isEmpty()) continue
-            textPaint.color = if (isEnter || shiftLit) theme.onAccent else theme.text
+            textPaint.color = when {
+                isEnter || shiftLit -> theme.onAccent
+                code == Codes.SPACE -> theme.textDim
+                else -> theme.text
+            }
             textPaint.textSize = size
-            textPaint.typeface = if (k.spec.isLetter || k.spec.label[0].isDigit()) Typeface.DEFAULT else Typeface.DEFAULT_BOLD
+            textPaint.typeface = if (k.spec.isLetter || code == Codes.SPACE || k.spec.label[0].isDigit()) Typeface.DEFAULT else Typeface.DEFAULT_BOLD
             val ty = rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2
             canvas.drawText(label, rect.centerX(), ty, textPaint)
             val hint = k.spec.hint
-            if (symbolHints && hint != null) {
+            // The comma's emoji face always shows: it is the only way to emoji without the emoji key.
+            if (hint != null && (symbolHints || code == ','.code)) {
                 hintPaint.color = theme.textDim
                 hintPaint.textSize = m.keyH * 0.2f
                 canvas.drawText(hint, rect.right - 5 * density, rect.top + hintPaint.textSize + 2 * density, hintPaint)

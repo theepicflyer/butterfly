@@ -52,12 +52,16 @@ object Layouts {
         fun skip(w: Float): RowBuilder { x += w; return this }
     }
 
+    /** Corner hint on the comma key when holding it opens emoji. */
+    const val EMOJI_HINT = "☺\uFE0E"
+
     /**
-     * Keys for [page]. With [numberRow], the letters page gets a row of digits on top.
+     * Keys for [page]. With [numberRow], the letters page gets a row of digits on top. With
+     * [emojiKey], the letters page has an emoji key; without it, holding comma opens emoji.
      * Hints and long-press characters are filled in from [LETTER_HINTS], [ACCENTS] and [ALTERNATES].
      */
-    fun build(page: Page, split: Boolean, numberRow: Boolean = false): List<KeySpec> {
-        val keys = if (split) buildSplit(page, numberRow) else buildFull(page, numberRow)
+    fun build(page: Page, split: Boolean, numberRow: Boolean = false, emojiKey: Boolean = false): List<KeySpec> {
+        val keys = if (split) buildSplit(page, numberRow, emojiKey) else buildFull(page, numberRow, emojiKey)
         val digitsOnTop = numberRow && page == Page.LETTERS
         for (k in keys) {
             if (k.isLetter) {
@@ -68,6 +72,7 @@ object Layouts {
             } else if (k.isChar) {
                 k.popup = ALTERNATES[k.label]?.split(' ') ?: emptyList()
                 if (k.label == "'") k.hint = "\""
+                if (k.label == "," && !emojiKey) k.hint = EMOJI_HINT
             }
         }
         return keys
@@ -76,7 +81,7 @@ object Layouts {
     /** Number of rows on [page]. */
     fun rows(page: Page, numberRow: Boolean): Int = if (numberRow && page == Page.LETTERS) 5 else 4
 
-    private fun buildSplit(page: Page, numberRow: Boolean): List<KeySpec> {
+    private fun buildSplit(page: Page, numberRow: Boolean, emojiKey: Boolean): List<KeySpec> {
         val out = ArrayList<KeySpec>()
         val top = if (numberRow && page == Page.LETTERS) 1 else 0
         fun l(y: Int) = RowBuilder(0, (y + top).toFloat())
@@ -90,7 +95,9 @@ object Layouts {
                 l(0).chars("q w e r t"),
                 l(1).chars("a s d f g"),
                 l(2).key("shift", Codes.SHIFT).chars("z x c v"),
-                l(3).key("?123", Codes.SYMBOLS).key(",").key("emoji", Codes.EMOJI).key("space", Codes.SPACE, 2f),
+                l(3).key("?123", Codes.SYMBOLS).key(",").apply {
+                    if (emojiKey) key("emoji", Codes.EMOJI).key("space", Codes.SPACE, 2f) else key("space", Codes.SPACE, 3f)
+                },
                 r(0).chars("y u i o p"),
                 r(1).chars("h j k l '"),
                 r(2).chars("b n m").key("del", Codes.DELETE, 2f),
@@ -121,7 +128,7 @@ object Layouts {
         return out
     }
 
-    private fun buildFull(page: Page, numberRow: Boolean): List<KeySpec> {
+    private fun buildFull(page: Page, numberRow: Boolean, emojiKey: Boolean): List<KeySpec> {
         val top = if (numberRow && page == Page.LETTERS) 1 else 0
         fun row(y: Int) = RowBuilder(0, (y + top).toFloat())
         val bottom = { label: String, code: Int ->
@@ -133,8 +140,12 @@ object Layouts {
                 row(0).chars("q w e r t y u i o p"),
                 row(1).skip(0.5f).chars("a s d f g h j k l"),
                 row(2).key("shift", Codes.SHIFT, 1.5f).chars("z x c v b n m").key("del", Codes.DELETE, 1.5f),
-                row(3).key("?123", Codes.SYMBOLS, 1.5f).key(",").key("emoji", Codes.EMOJI)
-                    .key("space", Codes.SPACE, 4f).key(".").key("enter", Codes.ENTER, 1.5f),
+                if (emojiKey) {
+                    row(3).key("?123", Codes.SYMBOLS, 1.5f).key(",").key("emoji", Codes.EMOJI)
+                        .key("space", Codes.SPACE, 4f).key(".").key("enter", Codes.ENTER, 1.5f)
+                } else {
+                    bottom("?123", Codes.SYMBOLS)
+                },
             )
             Page.SYMBOLS -> listOf(
                 row(0).chars("1 2 3 4 5 6 7 8 9 0"),
@@ -266,8 +277,9 @@ class KeyboardModel(
             topPad: Float,
             bottomPad: Float,
             numberRow: Boolean = false,
+            emojiKey: Boolean = false,
         ): KeyboardModel {
-            val specs = Layouts.build(page, split, numberRow)
+            val specs = Layouts.build(page, split, numberRow, emojiKey)
             val totalH = letterRowH * Layouts.rows(Page.LETTERS, numberRow)
             val keyH = totalH / Layouts.rows(page, numberRow)
             val placed = ArrayList<PlacedKey>(specs.size)

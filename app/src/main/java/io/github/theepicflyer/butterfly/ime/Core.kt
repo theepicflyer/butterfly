@@ -34,6 +34,8 @@ class Prefs(context: Context) {
     val symbolHints: Boolean get() = sp.getBoolean(SYMBOL_HINTS, true)
     val numberRow: Boolean get() = sp.getBoolean(NUMBER_ROW, false)
     val longPressMs: Int get() = sp.getInt(LONG_PRESS_MS, 350)
+    /** A dedicated emoji key. Off: hold comma for emoji. */
+    val emojiKey: Boolean get() = sp.getBoolean(EMOJI_KEY, false)
 
     companion object {
         const val NAME = "butterfly"
@@ -55,6 +57,7 @@ class Prefs(context: Context) {
         const val SYMBOL_HINTS = "symbol_hints"
         const val NUMBER_ROW = "number_row"
         const val LONG_PRESS_MS = "long_press_ms"
+        const val EMOJI_KEY = "emoji_key"
         const val RECENT_EMOJI = "recent_emoji"
     }
 }

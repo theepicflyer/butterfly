@@ -15,7 +15,8 @@ import kotlin.math.roundToInt
 
 /**
  * Word suggestions above the keys. The best word sits in the middle slot, the rest alternate
- * outwards. With nothing to show, a gear on the right opens settings.
+ * outwards. With nothing to show, a gear on the right opens settings. In password and
+ * incognito fields an icon on the left says so (with its name when there are no suggestions).
  */
 @SuppressLint("ViewConstructor")
 class SuggestionStrip(context: Context, private val listener: Listener) : View(context) {
@@ -29,12 +30,17 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
     var theme = KeyboardTheme.from(context)
         set(value) { field = value; invalidate() }
 
+    var privacy = Privacy.NONE
+        set(value) { if (field != value) { field = value; invalidate() } }
+
     private val density = resources.displayMetrics.density
     private var words: List<String> = emptyList()
     private var slots: Array<String?> = emptyArray()
     private val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val divider = Paint()
     private val fill = Paint()
+    private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val labelPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.LEFT }
     private val handler = Handler(Looper.getMainLooper())
     private var pressedSlot = -1
     private var longFired = false
@@ -47,6 +53,11 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
     }
 
     private fun slotCount(): Int = if (width / density >= 600f) 5 else 3
+
+    /** Width kept free on the left for the privacy icon. */
+    private fun iconW(): Float = if (privacy != Privacy.NONE) height * 1.1f else 0f
+
+    private fun slotW(): Float = (width - iconW()) / slots.size
 
     private fun layoutSlots() {
         val n = slotCount()
@@ -72,9 +83,19 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
     }
 
     override fun onDraw(canvas: Canvas) {
-        canvas.drawColor(theme.background)
+        fill.color = theme.background
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill) // not drawColor: the parent doesn't clip
         val h = height.toFloat()
+        val left = iconW()
+        if (privacy != Privacy.NONE) {
+            PrivacyIcon.draw(canvas, privacy, left / 2, h / 2, h * 0.5f, theme.textDim, iconPaint)
+        }
         if (words.isEmpty()) {
+            if (privacy != Privacy.NONE) {
+                labelPaint.color = theme.textDim
+                labelPaint.textSize = h * 0.34f
+                canvas.drawText(privacy.label, left, h / 2 - (labelPaint.descent() + labelPaint.ascent()) / 2, labelPaint)
+            }
             paint.color = theme.textDim
             paint.textSize = h * 0.45f
             paint.typeface = Typeface.DEFAULT
@@ -82,22 +103,23 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
             return
         }
         val n = slots.size
-        val slotW = width.toFloat() / n
+        val slotW = slotW()
         divider.color = theme.divider
         divider.strokeWidth = density
         for (i in 0 until n) {
             val w = slots[i] ?: continue
             val best = i == n / 2
+            val x = left + i * slotW
             if (i == pressedSlot) {
                 fill.color = theme.keyPressed
-                canvas.drawRect(i * slotW, 0f, (i + 1) * slotW, h, fill)
+                canvas.drawRect(x, 0f, x + slotW, h, fill)
             }
             paint.color = theme.text
             paint.textSize = h * 0.40f
             paint.typeface = if (best) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
             val text = TextUtils.ellipsize(w, paint, slotW - 12 * density, TextUtils.TruncateAt.END).toString()
-            canvas.drawText(text, (i + 0.5f) * slotW, h / 2 - (paint.descent() + paint.ascent()) / 2, paint)
-            if (i > 0) canvas.drawLine(i * slotW, h * 0.25f, i * slotW, h * 0.75f, divider)
+            canvas.drawText(text, x + slotW / 2, h / 2 - (paint.descent() + paint.ascent()) / 2, paint)
+            if (i > 0) canvas.drawLine(x, h * 0.25f, x, h * 0.75f, divider)
         }
     }
 
@@ -116,9 +138,11 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
                 longFired = false
                 if (words.isEmpty()) {
                     pressedSlot = if (e.x > width - height * 1.4f) SETTINGS else -1
-                } else {
-                    pressedSlot = (e.x / (width.toFloat() / slots.size)).toInt().coerceIn(0, slots.size - 1)
+                } else if (e.x >= iconW()) {
+                    pressedSlot = ((e.x - iconW()) / slotW()).toInt().coerceIn(0, slots.size - 1)
                     handler.postDelayed(longPress, 500)
+                } else {
+                    pressedSlot = -1
                 }
                 invalidate()
             }

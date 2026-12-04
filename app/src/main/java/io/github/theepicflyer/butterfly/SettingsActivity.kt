@@ -359,6 +359,12 @@ class SettingsActivity : ComponentActivity() {
     private fun KeysGroup() {
         Group("Keys") {
             SwitchRow("Number row", "A row of digits above the letters.", Prefs.NUMBER_ROW, prefs.numberRow)
+            SwitchRow(
+                "Emoji key",
+                "A ☺ key next to the space bar. When off, hold comma for emoji.",
+                Prefs.EMOJI_KEY,
+                prefs.emojiKey,
+            )
             SwitchRow("Long-press for symbols", "Show the symbol each letter types when held.", Prefs.SYMBOL_HINTS, prefs.symbolHints)
             SwitchRow("Popup on key press", "Show the letter above your finger.", Prefs.KEY_PREVIEW, prefs.keyPreview)
             SliderRow("Long-press delay", null, prefs.longPressMs, 200..700, 25, " ms", Prefs.LONG_PRESS_MS)
@@ -589,7 +595,9 @@ class SettingsActivity : ComponentActivity() {
             "Backspace right after a swipe deletes the whole word.",
             "Hold a key for the symbol in its corner and accented letters; slide to pick one.",
             "Slide left from backspace to delete whole words.",
-            "Slide on the space bar to move the cursor. Long-press space to switch keyboards; long-press comma to open these settings.",
+            "Hold comma for emoji, or turn on the emoji key below.",
+            "Slide on the space bar to move the cursor; long-press it to switch keyboards. The gear above the keys opens these settings.",
+            "In password and incognito fields the keyboard turns dark gray with a lock or incognito icon. Nothing typed there is learned or recorded.",
         )
     }
 }

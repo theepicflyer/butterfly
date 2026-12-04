@@ -12,6 +12,7 @@ import android.text.InputType
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
@@ -46,6 +47,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
     private var learnAllowed = true
     private var multiLine = false
     private var enterAction = EditorInfo.IME_ACTION_NONE
+    private var privacy = Privacy.NONE
 
     // The word being typed.
     private val composing = StringBuilder()
@@ -110,13 +112,22 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
             addView(kv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             addView(ep, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0))
             // Keep the keys clear of the navigation bar and of the hide/switch buttons the system
-            // draws under a keyboard with gesture navigation.
+            // draws under a keyboard with gesture navigation. Start with the expected height so
+            // the first measurement already includes it.
+            setPadding(0, 0, 0, imeNavButtonsHeight())
             setOnApplyWindowInsetsListener { v, insets ->
                 val bars = insets.getInsets(
                     WindowInsets.Type.systemBars() or WindowInsets.Type.tappableElement() or
                         WindowInsets.Type.displayCutout(),
                 )
-                v.setPadding(bars.left, 0, bars.right, maxOf(bars.bottom, imeNavButtonsHeight()))
+                val bottom = maxOf(bars.bottom, imeNavButtonsHeight())
+                if (v.paddingLeft != bars.left || v.paddingRight != bars.right || v.paddingBottom != bottom) {
+                    v.setPadding(bars.left, 0, bars.right, bottom)
+                    // Insets often arrive after the window was sized. Android then re-measures
+                    // inside the old window height and drops this layout request, so the window
+                    // never grows and the bottom row is clipped. Ask again once that pass is over.
+                    v.post { v.requestLayout() }
+                }
                 insets
             }
         }
@@ -136,11 +147,34 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
     }
 
     private fun applyTheme() {
-        val t = KeyboardTheme.from(this)
+        val t = KeyboardTheme.from(this, privacy)
         keyboard?.theme = t
         strip?.theme = t
         emoji?.theme = t
         root?.setBackgroundColor(t.background)
+        keyboard?.spaceLabel = privacy.label.takeIf { privacy != Privacy.NONE }?.lowercase()
+        strip?.privacy = privacy
+        emoji?.saveRecents = privacy == Privacy.NONE
+        setNavigationBarInk(light = t.isLight)
+    }
+
+    /**
+     * Tells Android whether the keyboard's background is light, so the buttons it draws below
+     * the keys (hide keyboard, switch keyboard, or the 3-button bar) use dark icons on a light
+     * keyboard and white icons on a dark one.
+     */
+    private fun setNavigationBarInk(light: Boolean) {
+        val w = window?.window ?: return
+        val decor = w.decorView
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val flag = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            decor.windowInsetsController?.setSystemBarsAppearance(if (light) flag else 0, flag)
+        } else {
+            @Suppress("DEPRECATION")
+            val flag = View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            @Suppress("DEPRECATION")
+            decor.systemUiVisibility = if (light) decor.systemUiVisibility or flag else decor.systemUiVisibility and flag.inv()
+        }
     }
 
     private fun applyPrefs() {
@@ -155,6 +189,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         kv.keyPreview = prefs.keyPreview
         kv.symbolHints = prefs.symbolHints
         kv.numberRow = prefs.numberRow
+        kv.emojiKey = prefs.emojiKey
         kv.rebuild()
     }
 
@@ -188,6 +223,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         readField(info)
+        applyTheme()
         resetWord()
         phantomSpace = false
         undoAutocorrect = null
@@ -236,6 +272,11 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         learnAllowed = text && !password && !noSuggest &&
             (info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) == 0
         multiLine = text && (type and InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0
+        privacy = when {
+            password -> Privacy.PASSWORD
+            (info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0 -> Privacy.INCOGNITO
+            else -> Privacy.NONE
+        }
         enterAction = if ((info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0) {
             EditorInfo.IME_ACTION_NONE
         } else {
@@ -419,7 +460,8 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
     override fun onKeyLongPress(code: Int) {
         when (code) {
             Codes.SPACE -> (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker()
-            ','.code -> onOpenSettings()
+            // Holding comma opens emoji, or settings when there is a dedicated emoji key.
+            ','.code -> if (prefs.emojiKey) onOpenSettings() else showEmoji(true)
         }
     }
 
