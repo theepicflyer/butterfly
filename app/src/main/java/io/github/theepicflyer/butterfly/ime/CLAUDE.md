@@ -25,7 +25,7 @@ Plain Android Views (no Compose here). Built in `ButterflyIME.onCreateInputView`
 
 - Every key label uses `KeyFont.WEIGHT` (530). Symbols one step heavier than letters and digits looked visibly heavier, so don't give them their own weight. Suggestions use 500, the best one 650.
 - Roundness barely shows at key-label size; most of the soft look comes from the font itself and the filled icons.
-- Icons are filled (shift, caps lock, backspace, emoji, gear). The enter key draws `KeyboardView.enterIcon`, set by `ButterflyIME.enterIcon()` from the field's action.
+- Icons are filled (one-letter shift, caps lock, emoji, gear), except shift when off and backspace, which are outlined: a solid black arrow on a grey key read as shift being on. The enter key draws `KeyboardView.enterIcon`, set by `ButterflyIME.enterIcon()` from the field's action.
 
 ## Gotchas
 

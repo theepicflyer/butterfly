@@ -534,7 +534,11 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             val fg = if (isEnter || shiftLit) theme.onAccent else theme.text
             val iconId = when (code) {
                 Codes.EMOJI -> R.drawable.key_emoji
-                Codes.SHIFT -> if (shiftState == 2) R.drawable.key_shift_lock else R.drawable.key_shift
+                Codes.SHIFT -> when (shiftState) {
+                    0 -> R.drawable.key_shift_off
+                    1 -> R.drawable.key_shift
+                    else -> R.drawable.key_shift_lock
+                }
                 Codes.DELETE -> R.drawable.key_backspace
                 Codes.ENTER -> enterIcon
                 else -> 0

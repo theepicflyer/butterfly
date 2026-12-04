@@ -441,8 +441,12 @@ class KeyboardViewTest {
             touch.release(0, 3460)
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
 
-            // Caps lock with a Send field, then the symbols page with a Search field.
+            // One-letter shift, caps lock with a Send field, then the symbols page with a Search field.
             strip.setSuggestions(emptyList())
+            kv.shiftState = 1
+            val bmpShift = Bitmap.createBitmap(width, root.measuredHeight, Bitmap.Config.ARGB_8888)
+            root.draw(Canvas(bmpShift))
+            File(out, "keyboard-$name-shift.png").outputStream().use { bmpShift.compress(Bitmap.CompressFormat.PNG, 100, it) }
             kv.shiftState = 2
             kv.enterIcon = R.drawable.key_send
             val bmpC = Bitmap.createBitmap(width, root.measuredHeight, Bitmap.Config.ARGB_8888)
