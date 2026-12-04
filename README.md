@@ -29,7 +29,7 @@ A release is published automatically when a change that bumps `versionName` in `
 - Backspace right after a swipe deletes the whole word.
 - After a swipe, the suggestion bar shows the other likely words (not the one already typed); tap one to swap it in. Long-press a suggestion to stop it from appearing. When split, suggestions sit above the two halves, not over the middle where thumbs can't reach.
 - Hold a key for the symbol in its corner (digits on the top row, `@#$_&-+()` and `*"':;!?` below) and accented letters; slide to pick. Hold period for more punctuation, and symbol keys for their variants (½, €, ±, «…).
-- Slide left from backspace to select whole words; lift to delete them.
+- Slide left from backspace to select whole words (about one key width per word); lift to delete them. Slides on space and backspace cover the same distance folded and split.
 - Hold comma for emoji (recently used first). Turn on "Emoji key" in settings for a dedicated emoji key instead; holding comma then opens settings.
 - Slide along the space bar to move the cursor. Long-press space to switch keyboards. The gear in the suggestion bar opens settings.
 - The enter key shows what the app's field will do: search, send, go/next, previous or done. Otherwise it is a plain enter arrow.

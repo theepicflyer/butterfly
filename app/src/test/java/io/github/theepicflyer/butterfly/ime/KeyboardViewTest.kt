@@ -341,7 +341,7 @@ class KeyboardViewTest {
         val del = kv.keyFor(Codes.DELETE)!!
         val keyW = kv.keyFor('q'.code)!!.let { it.right - it.left }
         touch.press(0, del.cx, del.cy, 1000)
-        touch.slide(0, del.cx - keyW * 1.5f, del.cy, 1010, 1200)
+        touch.slide(0, del.cx - keyW * 2.5f, del.cy, 1010, 1200)
         touch.release(0, 1210)
         assertEquals(listOf(Codes.DELETE), rec.keys) // the press itself deletes one character
         assertEquals(listOf(1, 2), rec.deleteSelects)
@@ -441,8 +441,12 @@ class KeyboardViewTest {
             touch.release(0, 3460)
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
 
-            // Caps lock with a Send field, then the symbols page with a Search field.
+            // One-letter shift, caps lock with a Send field, then the symbols page with a Search field.
             strip.setSuggestions(emptyList())
+            kv.shiftState = 1
+            val bmpShift = Bitmap.createBitmap(width, root.measuredHeight, Bitmap.Config.ARGB_8888)
+            root.draw(Canvas(bmpShift))
+            File(out, "keyboard-$name-shift.png").outputStream().use { bmpShift.compress(Bitmap.CompressFormat.PNG, 100, it) }
             kv.shiftState = 2
             kv.enterIcon = R.drawable.key_send
             val bmpC = Bitmap.createBitmap(width, root.measuredHeight, Bitmap.Config.ARGB_8888)
