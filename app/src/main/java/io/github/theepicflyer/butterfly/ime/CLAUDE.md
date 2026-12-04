@@ -6,7 +6,7 @@ Plain Android Views (no Compose here). Built in `ButterflyIME.onCreateInputView`
 
 - `ButterflyIME.kt`: text editing. The current word is composing text (`composing`), so a suggestion can replace it. Reads the field in `readField` (password, incognito, multi-line, enter action). `applyTheme` runs on every `onStartInputView` because the theme depends on the field.
 - `KeyboardView.kt`: drawing and touch. Letter touches form a word session that ends `graceMs` after every finger is up. No slide means taps (`onTaps`), any slide means one swipe (`onGesture`). Non-letter keys are queued until the session finishes.
-- `KeyboardModel.kt`: `Layouts.build` gives keys in layout units (x/w in key widths, y in rows, `half` 0/1). `KeyboardModel.place` converts them to pixels; split halves are pinned to the screen edges.
+- `KeyboardModel.kt`: `Layouts.build` gives keys in layout units (x/w in key widths, y in rows, `half` 0/1). `KeyboardModel.place` converts them to pixels; split halves are pinned to the screen edges. Split letter rows are staggered half a key per row (the left A row pokes into the middle; the right H row ends half a key short of the edge). No apostrophe key on the split letters page: it's on hold-period and the symbols page.
 - `SuggestionStrip.kt`: best word in the middle, others alternate outwards. In split mode `gap` (from `KeyboardView.centerGap`, set by a layout listener in the service) keeps slots off the middle: best word next to the gap on the left, second on the right.
 - `KeyboardTheme.kt`: Material You colors for light/dark, a fixed palette for private fields, `Privacy` and `PrivacyIcon`.
 - `Core.kt`: `Prefs` (SharedPreferences keys) and `Core` (dictionary, decoders, learned words; shared with the settings screen).

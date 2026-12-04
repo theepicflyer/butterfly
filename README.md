@@ -37,7 +37,7 @@ A release is published automatically when a change that bumps `versionName` in `
 
 ![Incognito field](docs/keyboard-incognito.png)
 
-Left half: `q w e r t / a s d f g / z x c v`. Right half: `y u i o p / h j k l / b n m`.
+Left half: `q w e r t / a s d f g / z x c v`. Right half: `y u i o p / h j k l / b n m`. Rows are staggered half a key, as on a regular keyboard. Apostrophe is on the symbols page and on hold-period.
 
 ## Settings
 
@@ -69,8 +69,8 @@ Accuracy on simulated noisy swipes (`DecoderAccuracyTest`):
 
 | | top-1 | top-3 |
 |---|---|---|
-| Two thumbs, split, common words | 93% | 97% |
-| Two thumbs, split, random words from the top 10k | 86% | 96% |
+| Two thumbs, split, common words | 93% | 99% |
+| Two thumbs, split, random words from the top 10k | 87% | 97% |
 | One finger, full layout, common words | 87% | 95% |
 
 Decoding takes about 3 ms per word on a desktop JVM.

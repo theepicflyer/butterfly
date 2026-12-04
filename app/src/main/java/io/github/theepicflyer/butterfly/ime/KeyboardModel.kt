@@ -92,14 +92,15 @@ object Layouts {
         }
         val rows: List<RowBuilder> = when (page) {
             Page.LETTERS -> listOf(
+                // Each row half a key right of the one above, as on a normal keyboard.
                 l(0).chars("q w e r t"),
-                l(1).chars("a s d f g"),
+                l(1).skip(0.5f).chars("a s d f g"),
                 l(2).key("shift", Codes.SHIFT).chars("z x c v"),
                 l(3).key("?123", Codes.SYMBOLS).key(",").apply {
                     if (emojiKey) key("emoji", Codes.EMOJI).key("space", Codes.SPACE, 2f) else key("space", Codes.SPACE, 3f)
                 },
                 r(0).chars("y u i o p"),
-                r(1).chars("h j k l '"),
+                r(1).skip(0.5f).chars("h j k l"),
                 r(2).chars("b n m").key("del", Codes.DELETE, 2f),
                 r(3).key("space", Codes.SPACE, 2f).key(".").key("enter", Codes.ENTER, 2f),
             )
