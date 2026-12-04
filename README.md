@@ -88,9 +88,14 @@ Requires JDK 17+ and the Android SDK (platform 36). The settings screen uses Jet
 ./gradlew assembleRelease     # app/build/outputs/apk/release/app-release.apk
 ```
 
-## Fonts and icons
+## License and credits
 
-Key labels use [Google Sans Flex](https://github.com/googlefonts/googlesans-flex) at full roundness, licensed under the SIL Open Font License (`app/src/main/assets/fonts/OFL.txt`). Icons are [Material Symbols Rounded](https://github.com/google/material-design-icons) (Apache 2.0); the enter, arrow and check icons are drawn to match. `tools/build_font.py` and `tools/build_icons.py` regenerate them.
+Butterfly is licensed under the [Apache License 2.0](LICENSE). It bundles files from other projects under their own licenses; [NOTICE](NOTICE) lists them:
+
+- Word list: derived from [wordfreq](https://github.com/rspeer/wordfreq) by Robyn Speer (data under CC BY-SA 4.0, so `words_en.txt` is too). `tools/build_dictionary.py` regenerates it.
+- Font: key labels use [Google Sans Flex](https://github.com/googlefonts/googlesans-flex) at full roundness, under the SIL Open Font License (`app/src/main/assets/fonts/OFL.txt`). `tools/build_font.py` regenerates it.
+- Icons: [Material Symbols Rounded](https://github.com/google/material-design-icons) (Apache 2.0); the enter, arrow and check icons are drawn to match. `tools/build_icons.py` regenerates them.
+- Emoji list: from Unicode's `emoji-test.txt` (Unicode License v3). `tools/build_emoji.py` regenerates it.
 
 ## Known gaps
 

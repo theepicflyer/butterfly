@@ -1,0 +1,25 @@
+Butterfly
+Copyright 2026 theepicflyer
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This app bundles files that come from other projects, under their own licenses:
+
+- app/src/main/assets/words_en.txt: word list and frequencies derived from
+  wordfreq (https://github.com/rspeer/wordfreq) by Robyn Speer, whose data is
+  licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/).
+  The derived list is shared under the same license. SCOWL / wordlist-english
+  and Hunspell en_US (dictionary-en) were used only to decide which rare words
+  to keep; none of their content is included beyond that.
+
+- app/src/main/assets/fonts/GoogleSansFlex-Rounded.ttf: a subset instance of
+  Google Sans Flex (https://github.com/googlefonts/googlesans-flex), licensed
+  under the SIL Open Font License 1.1 (app/src/main/assets/fonts/OFL.txt).
+
+- app/src/main/res/drawable/key_*.xml: most key icons are Material Symbols
+  Rounded (https://github.com/google/material-design-icons) by Google,
+  licensed under the Apache License 2.0.
+
+- app/src/main/assets/emoji.txt: emoji list derived from Unicode's
+  emoji-test.txt (https://unicode.org/Public/emoji/), licensed under the
+  Unicode License v3 (https://www.unicode.org/license.txt).
