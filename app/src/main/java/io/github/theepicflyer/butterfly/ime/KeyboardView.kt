@@ -1,5 +1,8 @@
 package io.github.theepicflyer.butterfly.ime
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
@@ -11,6 +14,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
+import android.view.animation.PathInterpolator
 import io.github.theepicflyer.butterfly.R
 import io.github.theepicflyer.butterfly.decoder.KeyGeometry
 import io.github.theepicflyer.butterfly.decoder.Stroke
@@ -67,7 +71,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     var halfFraction = 0.34f
 
     /** Space between each split half and the side of the screen. */
-    var splitEdgeDp = 12f
+    var splitEdgeDp = 20f
     var keyHeightDp = 54f
     val haptics = Haptics(context)
 
@@ -97,19 +101,33 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     var stagger = true
         set(value) { if (field != value) { field = value; rebuild() } }
 
+    /** An apostrophe key after L on the split letters page. */
+    var apostropheKey = false
+        set(value) { if (field != value) { field = value; rebuild() } }
+
     /** A dedicated emoji key on the letters page. Without it, comma shows that holding it opens emoji. */
     var emojiKey = false
         set(value) { if (field != value) { field = value; rebuild() } }
 
-    /** The letters page is one row of letters above the bottom row ([Layouts.ROW_FULL]). */
+    /**
+     * The letters page is one row of letters above the bottom row ([Layouts.ROW_FULL]). Switching
+     * while the letters are on screen animates the keys into place ([startMorph]).
+     */
     var compact = false
         set(value) {
             if (field != value) {
+                val shown = page == Page.LETTERS && isAttachedToWindow && windowVisibility == VISIBLE && width > 0
+                val from = if (shown) model ?: placeFor(width, page, field) else null
                 field = value
                 cancelSession()
                 rebuild()
+                if (from != null) startMorph(from) else morphAnim?.cancel()
             }
         }
+
+    /** Height of the one-row letter row, in regular rows. */
+    var oneRowHeight = Layouts.ONE_ROW_HEIGHT
+        set(value) { if (field != value) { field = value; rebuild() } }
 
     /** Shown on the space bar, e.g. "Incognito" in private fields. */
     var spaceLabel: String? = null
@@ -122,6 +140,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         set(value) {
             if (field != value) {
                 field = value
+                morphAnim?.cancel()
                 cancelSession()
                 rebuild()
             }
@@ -153,7 +172,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
      * stays a usable size when the letters are in one row.
      */
     fun fullHeight(width: Int): Int =
-        if (!compact) height else placeFor(width, Page.LETTERS, compact = false).height.roundToInt()
+        if (!compact && morphFrom == null) height else placeFor(width, Page.LETTERS, compact = false).height.roundToInt()
 
     /** In split layouts, the empty middle between the halves (x from, x to); null otherwise. */
     val centerGap: Pair<Float, Float>?
@@ -166,6 +185,10 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
 
     /** The placed key with this code, if shown (for tests). */
     fun keyFor(code: Int): PlacedKey? = model?.keys?.firstOrNull { it.code == code }
+
+    /** The key with [code] on [half] (0 left, 1 right), e.g. one of the two split spaces. */
+    fun keyFor(code: Int, half: Int): PlacedKey? =
+        model?.keys?.firstOrNull { it.code == code && it.spec.half == half } ?: keyFor(code)
 
     fun rebuild() {
         model = null
@@ -181,6 +204,8 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
 
     private fun modelFor(width: Int): KeyboardModel {
         val split = splitFor(width)
+        // Folding or unfolding mid-animation: just show the new layout.
+        morphFrom?.let { if (it.width != width.toFloat() || it.split != split) morphAnim?.cancel() }
         model?.let { if (it.width == width.toFloat() && it.split == split && it.page == page && it.compact == compact) return it }
         val m = placeFor(width, page, compact)
         model = m
@@ -198,12 +223,68 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         emojiKey = emojiKey,
         stagger = stagger,
         compact = compact,
+        apostrophe = apostropheKey,
+        oneRowHeight = oneRowHeight,
+        oneRowEdge = if (splitFor(width)) Layouts.ONE_ROW_EDGE_DP * density else 0f,
     )
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec)
         val m = modelFor(width)
-        setMeasuredDimension(width, m.height.roundToInt())
+        val h = morphFrom?.let { it.height + (m.height - it.height) * morphT } ?: m.height
+        setMeasuredDimension(width, h.roundToInt())
+    }
+
+    // ---- switching between one row and all rows ----
+
+    /** While the letters switch between one row and all rows: the layout being left. */
+    private var morphFrom: KeyboardModel? = null
+
+    /** How far the switch is, eased: 0 shows [morphFrom], 1 the new layout. */
+    private var morphT = 1f
+    private var morphAnim: ValueAnimator? = null
+
+    /** The keys are moving between one row and all rows. */
+    val isSwitching: Boolean get() = morphFrom != null
+
+    /**
+     * Animates from [from] to the current layout: the view's height and every key's place and
+     * size move together, and letters lose or gain their key caps on the way. Both layouts keep
+     * their bottom rows at the bottom, so the bottom row only changes widths.
+     */
+    private fun startMorph(from: KeyboardModel) {
+        morphAnim?.cancel()
+        morphFrom = from
+        morphT = 0f
+        morphAnim = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = MORPH_MS
+            interpolator = PathInterpolator(0.2f, 0f, 0f, 1f)
+            addUpdateListener {
+                morphT = it.animatedValue as Float
+                requestLayout()
+                invalidate()
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (morphAnim === animation) endMorph()
+                }
+            })
+            start()
+        }
+    }
+
+    private fun endMorph() {
+        morphAnim = null
+        if (morphFrom == null) return
+        morphFrom = null
+        morphT = 1f
+        requestLayout()
+        invalidate()
+    }
+
+    override fun onDetachedFromWindow() {
+        morphAnim?.cancel()
+        super.onDetachedFromWindow()
     }
 
     // ---- touch tracking ----
@@ -267,6 +348,8 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        // Keys are on the move for a fifth of a second after switching to or from one row.
+        if (morphFrom != null) return true
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val i = e.actionIndex
@@ -549,85 +632,19 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         // drawColor would paint over the suggestion strip above.
         keyPaint.color = theme.background
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), keyPaint)
-        val gap = 3 * density
-        val radius = 8 * density
         val upper = shiftState != 0 || autoCaps
         val pressed = HashSet<PlacedKey>()
         for (p in pointers.values) {
             if (p.isLetter && !p.longFired) m.keyAt(p.lastX, p.lastY)?.let { if (!p.slid) pressed.add(it) } else pressed.add(p.key)
         }
+        morphFrom?.let {
+            drawMorph(canvas, it, m, morphT, upper)
+            return
+        }
         if (m.oneRow) drawRowBackdrop(canvas, m)
         for (k in m.keys) {
-            val code = k.code
             val strip = m.stripOf(k)
-            if (strip != null) {
-                drawRowLetter(canvas, m, k, strip, k in pressed, upper)
-                continue
-            }
-            val isFn = code == Codes.SHIFT || code == Codes.DELETE || code == Codes.SYMBOLS ||
-                code == Codes.LETTERS || code == Codes.SYMBOLS2 || code == Codes.EMOJI
-            val isEnter = code == Codes.ENTER
-            val shiftLit = code == Codes.SHIFT && shiftState != 0
-            keyPaint.color = when {
-                k in pressed -> theme.keyPressed
-                isEnter || shiftLit -> theme.accent
-                isFn -> theme.keyFunction
-                else -> theme.key
-            }
-            rect.set(k.left + gap, k.top + gap, k.right - gap, k.bottom - gap)
-            canvas.drawRoundRect(rect, radius, radius, keyPaint)
-
-            val fg = if (isEnter || shiftLit) theme.onAccent else theme.text
-            val iconId = when (code) {
-                Codes.EMOJI -> R.drawable.key_emoji
-                Codes.SHIFT -> when (shiftState) {
-                    0 -> R.drawable.key_shift_off
-                    1 -> R.drawable.key_shift
-                    else -> R.drawable.key_shift_lock
-                }
-                Codes.DELETE -> R.drawable.key_backspace
-                Codes.ENTER -> enterIcon
-                else -> 0
-            }
-            if (iconId != 0) {
-                val size = m.keyH * if (code == Codes.SHIFT) 0.52f else 0.48f
-                icon(iconId).draw(canvas, rect.centerX(), rect.centerY(), size, fg)
-                continue
-            }
-            val label: String
-            when (code) {
-                Codes.SPACE -> {
-                    label = spaceLabel ?: ""
-                    textPaint.textSize = m.keyH * 0.26f
-                    textPaint.typeface = spaceFont
-                }
-                Codes.SYMBOLS, Codes.LETTERS, Codes.SYMBOLS2 -> {
-                    label = k.spec.label
-                    textPaint.textSize = m.keyH * 0.28f
-                    textPaint.typeface = smallFont
-                }
-                else -> {
-                    label = if (k.spec.isLetter && upper) k.spec.label.uppercase() else k.spec.label
-                    textPaint.textSize = m.keyH * 0.40f
-                    textPaint.typeface = keyFont
-                }
-            }
-            if (label.isNotEmpty()) {
-                textPaint.color = if (code == Codes.SPACE) theme.textDim else fg
-                val ty = rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2
-                canvas.drawText(label, rect.centerX(), ty, textPaint)
-            }
-            val hint = k.spec.hint
-            // The comma's emoji face always shows: it is the only way to emoji without the emoji key.
-            if (hint == Layouts.EMOJI_HINT) {
-                val s = m.keyH * 0.26f
-                icon(R.drawable.key_emoji).draw(canvas, rect.right - 4 * density - s / 2, rect.top + 3 * density + s / 2, s, theme.textDim)
-            } else if (hint != null && symbolHints) {
-                hintPaint.color = theme.textDim
-                hintPaint.textSize = m.keyH * 0.2f
-                hintPaint.typeface = hintFont
-                canvas.drawText(hint, rect.right - 5 * density, rect.top + hintPaint.textSize + 2 * density, hintPaint)
-            }
+            if (strip != null) drawRowLetter(canvas, m, k, strip, k in pressed, upper) else drawKey(canvas, m, k, k in pressed, upper)
         }
         if (trails) drawTrails(canvas, m)
         drawPreviews(canvas, m, upper)
@@ -635,6 +652,167 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     }
 
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    /** A key with its cap: everything but one-row letters. */
+    private fun drawKey(canvas: Canvas, m: KeyboardModel, k: PlacedKey, pressed: Boolean, upper: Boolean) {
+        val gap = 3 * density
+        val radius = 8 * density
+        val code = k.code
+        val isFn = code == Codes.SHIFT || code == Codes.DELETE || code == Codes.SYMBOLS ||
+            code == Codes.LETTERS || code == Codes.SYMBOLS2 || code == Codes.EMOJI
+        val isEnter = code == Codes.ENTER
+        val shiftLit = code == Codes.SHIFT && shiftState != 0
+        keyPaint.color = when {
+            pressed -> theme.keyPressed
+            isEnter || shiftLit -> theme.accent
+            isFn -> theme.keyFunction
+            else -> theme.key
+        }
+        rect.set(k.left + gap, k.top + gap, k.right - gap, k.bottom - gap)
+        canvas.drawRoundRect(rect, radius, radius, keyPaint)
+
+        val fg = if (isEnter || shiftLit) theme.onAccent else theme.text
+        val iconId = when (code) {
+            Codes.EMOJI -> R.drawable.key_emoji
+            Codes.SHIFT -> when (shiftState) {
+                0 -> R.drawable.key_shift_off
+                1 -> R.drawable.key_shift
+                else -> R.drawable.key_shift_lock
+            }
+            Codes.DELETE -> R.drawable.key_backspace
+            Codes.ENTER -> enterIcon
+            else -> 0
+        }
+        if (iconId != 0) {
+            val size = m.keyH * if (code == Codes.SHIFT) 0.52f else 0.48f
+            icon(iconId).draw(canvas, rect.centerX(), rect.centerY(), size, fg)
+            return
+        }
+        val label: String
+        when (code) {
+            Codes.SPACE -> {
+                label = spaceLabel ?: ""
+                textPaint.textSize = m.keyH * 0.26f
+                textPaint.typeface = spaceFont
+            }
+            Codes.SYMBOLS, Codes.LETTERS, Codes.SYMBOLS2 -> {
+                label = k.spec.label
+                textPaint.textSize = m.keyH * 0.28f
+                textPaint.typeface = smallFont
+            }
+            else -> {
+                label = if (k.spec.isLetter && upper) k.spec.label.uppercase() else k.spec.label
+                textPaint.textSize = m.keyH * 0.40f
+                textPaint.typeface = keyFont
+            }
+        }
+        if (label.isNotEmpty()) {
+            textPaint.color = if (code == Codes.SPACE) theme.textDim else fg
+            val ty = rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2
+            canvas.drawText(label, rect.centerX(), ty, textPaint)
+        }
+        val hint = k.spec.hint
+        // The comma's emoji face always shows: it is the only way to emoji without the emoji key.
+        if (hint == Layouts.EMOJI_HINT) {
+            val s = m.keyH * 0.26f
+            icon(R.drawable.key_emoji).draw(canvas, rect.right - 4 * density - s / 2, rect.top + 3 * density + s / 2, s, theme.textDim)
+        } else if (hint != null && symbolHints) {
+            hintPaint.color = theme.textDim
+            hintPaint.textSize = m.keyH * 0.2f
+            hintPaint.typeface = hintFont
+            canvas.drawText(hint, rect.right - 5 * density, rect.top + hintPaint.textSize + 2 * density, hintPaint)
+        }
+    }
+
+    /**
+     * One frame of the switch between one row and all rows, [t] of the way from [from] to [to].
+     * Keys are matched by code and half and drawn between their two places. Positions are
+     * interpolated from the top while the height is too, which keeps the bottom row in place.
+     */
+    private fun drawMorph(canvas: Canvas, from: KeyboardModel, to: KeyboardModel, t: Float, upper: Boolean) {
+        val row = if (to.oneRow) to else from
+        val full = if (to.oneRow) from else to
+        val p = if (to.oneRow) t else 1 - t // how far toward one row
+        fun mix(a: Float, b: Float) = a + (b - a) * p
+        // The strip's rules fade in, the top one moving down from the top of the letter rows.
+        val gap = 3 * density
+        linePaint.color = theme.divider
+        linePaint.alpha = (linePaint.alpha * p).roundToInt()
+        linePaint.strokeWidth = density
+        for (strip in row.strips) {
+            val letters = full.keys.filter { it.spec.isLetter && it.spec.half == strip.spec.half }
+            val top = mix(letters.minOf { it.top }, strip.top) + gap
+            val bottom = mix(letters.maxOf { it.bottom }, strip.bottom) - gap
+            canvas.drawLine(strip.left + gap, top, strip.right - gap, top, linePaint)
+            canvas.drawLine(strip.left + gap, bottom, strip.right - gap, bottom, linePaint)
+        }
+        val h = from.height + (to.height - from.height) * t
+        val unmatched = full.keys.toMutableList()
+        for (r in row.keys) {
+            val f = unmatched.firstOrNull { it.code == r.code && it.spec.half == r.spec.half }
+            if (f == null) {
+                // Not on the other layout (none today): fade it in place.
+                drawFaded(canvas, row, r, p, h, upper)
+                continue
+            }
+            unmatched.remove(f)
+            val strip = row.stripOf(r)
+            if (strip != null) {
+                drawMorphLetter(canvas, full, f, r, strip, p, upper)
+            } else {
+                val k = PlacedKey(r.spec, mix(f.left, r.left), mix(f.top, r.top), mix(f.right, r.right), mix(f.bottom, r.bottom))
+                drawKey(canvas, to, k, false, upper)
+            }
+        }
+        for (f in unmatched) drawFaded(canvas, full, f, 1 - p, h, upper)
+    }
+
+    private fun drawFaded(canvas: Canvas, m: KeyboardModel, k: PlacedKey, alpha: Float, h: Float, upper: Boolean) {
+        val dy = h - m.height
+        canvas.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), (alpha * 255).roundToInt())
+        canvas.translate(0f, dy)
+        drawKey(canvas, m, k, false, upper)
+        canvas.restore()
+    }
+
+    /**
+     * A letter on its way between a key cap ([f], on [full]) and its place in the one-row strip
+     * ([r]): the cap shrinks around the letter and fades, the letter moves and resizes, and the
+     * corner hint fades with the cap. [p] is how far toward one row.
+     */
+    private fun drawMorphLetter(canvas: Canvas, full: KeyboardModel, f: PlacedKey, r: PlacedKey, strip: PlacedKey, p: Float, upper: Boolean) {
+        fun mix(a: Float, b: Float) = a + (b - a) * p
+        val gap = 3 * density
+        val top = strip.top + gap
+        val bottom = strip.bottom - gap
+        val rowSize = minOf(full.keyH * 0.40f, (r.right - r.left) * if (upper) 0.75f else 0.85f)
+        val rowCy = (top + bottom) / 2 + (Layouts.qwertyRow(r.spec.label[0]) - 1) * (bottom - top) * ROW_STAGGER
+        val capH = rowSize * 0.6f
+        val inset = 1.5f * density
+        rect.set(
+            mix(f.left + gap, r.left + inset), mix(f.top + gap, rowCy - capH),
+            mix(f.right - gap, r.right - inset), mix(f.bottom - gap, rowCy + capH),
+        )
+        val fade = ((1 - p) * 255).roundToInt()
+        keyPaint.color = theme.key
+        keyPaint.alpha = keyPaint.alpha * fade / 255
+        val radius = mix(8 * density, 6 * density)
+        canvas.drawRoundRect(rect, radius, radius, keyPaint)
+        val hint = f.spec.hint
+        if (hint != null && symbolHints) {
+            hintPaint.color = theme.textDim
+            hintPaint.alpha = hintPaint.alpha * fade / 255
+            hintPaint.textSize = full.keyH * 0.2f
+            hintPaint.typeface = hintFont
+            canvas.drawText(hint, rect.right - 5 * density, rect.top + hintPaint.textSize + 2 * density, hintPaint)
+        }
+        val label = if (upper) r.spec.label.uppercase() else r.spec.label
+        textPaint.textSize = mix(full.keyH * 0.40f, rowSize)
+        textPaint.typeface = keyFont
+        textPaint.color = theme.text
+        val cy = mix(f.cy, rowCy)
+        canvas.drawText(label, mix(f.cx, r.cx), cy - (textPaint.descent() + textPaint.ascent()) / 2, textPaint)
+    }
 
     /**
      * One-row letters sit on the keyboard's background, no key caps. Thin rules above and below
@@ -749,6 +927,8 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     }
 
     companion object {
+        /** Length of the switch between one row and all rows. */
+        const val MORPH_MS = 220L
         /** Key widths a finger must slide before a touch counts as a swipe. */
         const val TAP_SLOP = 0.45f
         const val FADE_MS = 260L
@@ -760,6 +940,6 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         const val CURSOR_STEP_DP = 16f
         const val DELETE_STEP_DP = 48f
         /** One-row letters: how far a top- or bottom-row letter is moved off the middle, in strip heights. */
-        const val ROW_STAGGER = 0.09f
+        const val ROW_STAGGER = 0.2f
     }
 }
