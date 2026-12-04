@@ -27,20 +27,21 @@ A release is published automatically when a change that bumps `versionName` in `
 - A thumb can rest on a key while the other works, which also types a repeated letter ("people": the left thumb holds E).
 - Taps still work for typing letter by letter, with autocorrect. Backspace right after an autocorrection undoes it.
 - Backspace right after a swipe deletes the whole word.
-- Tap a suggestion to swap the word. Long-press a suggestion to stop it from appearing. When split, suggestions sit above the two halves, not over the middle where thumbs can't reach.
+- After a swipe, the suggestion bar shows the other likely words (not the one already typed); tap one to swap it in. Long-press a suggestion to stop it from appearing. When split, suggestions sit above the two halves, not over the middle where thumbs can't reach.
 - Hold a key for the symbol in its corner (digits on the top row, `@#$_&-+()` and `*"':;!?` below) and accented letters; slide to pick. Hold period for more punctuation, and symbol keys for their variants (½, €, ±, «…).
 - Slide left from backspace to select whole words; lift to delete them.
-- Hold comma for emoji (recently used first). Turn on "Emoji key" in settings for a dedicated ☺ key instead; holding comma then opens settings.
+- Hold comma for emoji (recently used first). Turn on "Emoji key" in settings for a dedicated emoji key instead; holding comma then opens settings.
 - Slide along the space bar to move the cursor. Long-press space to switch keyboards. The gear in the suggestion bar opens settings.
+- The enter key shows what the app's field will do: search, send, go/next, previous or done. Otherwise it is a plain enter arrow.
 - In password fields, and in fields an app marks as incognito (such as a browser's incognito tab), the keyboard turns dark gray and shows a lock or incognito icon. Nothing typed there is learned or recorded, and emoji used there are not added to recents.
 
 ![Incognito field](docs/keyboard-incognito.png)
 
-Left half: `q w e r t / a s d f g / z x c v`. Right half: `y u i o p / h j k l / b n m`.
+Left half: `q w e r t / a s d f g / z x c v`. Right half: `y u i o p / h j k l / b n m`. Rows are staggered half a key, as on a regular keyboard (turn off "Stagger split rows" to line them up). Apostrophe is on the symbols page and on hold-period.
 
 ## Settings
 
-Number row, emoji key (off: hold comma for emoji), long-press symbol hints, popup on key press, long-press delay, auto-capitalization (follows each app's sentence-caps setting; also "i" → "I"), double-space period, split mode (auto when the screen is at least 600 dp wide, always, or never), width of each half, key height, how long both thumbs may be up mid-word, vibration strength (off, light, medium, strong) and a double tick when a swiped word is recognized, swipe trails, autocorrect, offensive-word filter, and word learning. Words you type twice that aren't in the dictionary are learned; names you capitalize twice stay capitalized.
+Number row, emoji key (off: hold comma for emoji), long-press symbol hints, popup on key press, long-press delay, auto-capitalization (follows each app's sentence-caps setting; also "i" → "I"), double-space period, split mode (auto when the screen is at least 600 dp wide, always, or never), width of each half, staggered or aligned split rows, key height, how long both thumbs may be up mid-word, vibration strength (off, light, medium, strong) and a double tick when a swiped word is recognized, swipe trails, autocorrect, offensive-word filter, and word learning. Words you type twice that aren't in the dictionary are learned; names you capitalize twice stay capitalized.
 
 ## Privacy and swipe recording
 
@@ -68,8 +69,8 @@ Accuracy on simulated noisy swipes (`DecoderAccuracyTest`):
 
 | | top-1 | top-3 |
 |---|---|---|
-| Two thumbs, split, common words | 93% | 97% |
-| Two thumbs, split, random words from the top 10k | 86% | 96% |
+| Two thumbs, split, common words | 93% | 99% |
+| Two thumbs, split, random words from the top 10k | 87% | 97% |
 | One finger, full layout, common words | 87% | 95% |
 
 Decoding takes about 3 ms per word on a desktop JVM.
@@ -82,6 +83,10 @@ Requires JDK 17+ and the Android SDK (platform 36). The settings screen uses Jet
 ./gradlew testDebugUnitTest   # decoder accuracy, touch handling, text editing
 ./gradlew assembleRelease     # app/build/outputs/apk/release/app-release.apk
 ```
+
+## Fonts and icons
+
+Key labels use [Google Sans Flex](https://github.com/googlefonts/googlesans-flex) at full roundness, licensed under the SIL Open Font License (`app/src/main/assets/fonts/OFL.txt`). Icons are [Material Symbols Rounded](https://github.com/google/material-design-icons) (Apache 2.0); the enter, arrow and check icons are drawn to match. `tools/build_font.py` and `tools/build_icons.py` regenerate them.
 
 ## Known gaps
 

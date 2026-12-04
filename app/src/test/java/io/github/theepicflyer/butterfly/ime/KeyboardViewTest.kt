@@ -8,6 +8,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.widget.LinearLayout
 import androidx.test.core.app.ApplicationProvider
+import io.github.theepicflyer.butterfly.R
 import io.github.theepicflyer.butterfly.decoder.DecoderAccuracyTest
 import io.github.theepicflyer.butterfly.decoder.GestureDecoder
 import io.github.theepicflyer.butterfly.decoder.KeyGeometry
@@ -320,6 +321,19 @@ class KeyboardViewTest {
     }
 
     @Test
+    fun splitRowsStaggerUnlessTurnedOff() {
+        for (stagger in listOf(true, false)) {
+            val m = KeyboardModel.place(Page.LETTERS, true, 2076f, 140f, 0.34f, 8f, 0f, 0f, stagger = stagger)
+            fun left(c: Char) = m.keys.single { it.code == c.code }.left
+            val step = if (stagger) 0.5f else 0f
+            assertEquals(step, (left('a') - left('q')) / m.keyW, 1e-3f)
+            assertEquals(step, (left('h') - left('y')) / m.keyW, 1e-3f)
+            assertEquals(left('y'), left('b'), 1e-3f)
+            assertTrue(m.keys.none { it.code == '\''.code })
+        }
+    }
+
+    @Test
     fun slidingLeftFromDeleteSelectsWords() {
         val rec = Recorder()
         val kv = keyboard(2076, rec)
@@ -425,6 +439,25 @@ class KeyboardViewTest {
             File(out, "keyboard-$name-popup.png").outputStream().use { bmp2.compress(Bitmap.CompressFormat.PNG, 100, it) }
             touch.release(1, 3450)
             touch.release(0, 3460)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
+
+            // Caps lock with a Send field, then the symbols page with a Search field.
+            strip.setSuggestions(emptyList())
+            kv.shiftState = 2
+            kv.enterIcon = R.drawable.key_send
+            val bmpC = Bitmap.createBitmap(width, root.measuredHeight, Bitmap.Config.ARGB_8888)
+            root.draw(Canvas(bmpC))
+            File(out, "keyboard-$name-caps.png").outputStream().use { bmpC.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            kv.shiftState = 0
+            kv.page = Page.SYMBOLS
+            kv.enterIcon = R.drawable.key_search
+            root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
+            root.layout(0, 0, width, root.measuredHeight)
+            val bmpS = Bitmap.createBitmap(width, root.measuredHeight, Bitmap.Config.ARGB_8888)
+            root.draw(Canvas(bmpS))
+            File(out, "keyboard-$name-symbols.png").outputStream().use { bmpS.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            kv.page = Page.LETTERS
+            kv.enterIcon = R.drawable.key_enter
 
             // Emoji panel at the same size.
             val panel = EmojiPanel(ctx, object : EmojiPanel.Listener {

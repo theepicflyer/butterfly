@@ -5,7 +5,6 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
-import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
 import android.view.MotionEvent
@@ -13,6 +12,7 @@ import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.widget.OverScroller
+import io.github.theepicflyer.butterfly.R
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
@@ -59,7 +59,8 @@ class EmojiPanel(context: Context, private val listener: Listener, private val h
 
     private val emojiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
-    private val headerPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val headerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = KeyFont.get(context, 650, 13) }
+    private val backspaceIcon = KeyIcon(context, R.drawable.key_backspace)
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rect = RectF()
 
@@ -148,7 +149,6 @@ class EmojiPanel(context: Context, private val listener: Listener, private val h
         emojiPaint.textSize = cellH * 0.6f
         headerPaint.color = theme.textDim
         headerPaint.textSize = 13 * density
-        headerPaint.typeface = Typeface.DEFAULT_BOLD
         for ((si, s) in sections.withIndex()) {
             val sy = top + sectionTops[si]
             val rows = ceil(s.items.size / cols.toFloat()).toInt()
@@ -190,15 +190,15 @@ class EmojiPanel(context: Context, private val listener: Listener, private val h
             }
             rect.set(l + gap, t, r - gap, b)
             canvas.drawRoundRect(rect, 8 * density, 8 * density, fill)
-            val label = when (code) {
-                Codes.LETTERS -> "ABC"
-                Codes.DELETE -> "⌫"
-                else -> ""
+            when (code) {
+                Codes.LETTERS -> {
+                    textPaint.color = theme.text
+                    textPaint.textSize = barH * 0.3f
+                    textPaint.typeface = KeyFont.get(context, opsz = 16)
+                    canvas.drawText("ABC", rect.centerX(), rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2, textPaint)
+                }
+                Codes.DELETE -> backspaceIcon.draw(canvas, rect.centerX(), rect.centerY(), rect.height() * 0.5f, theme.text)
             }
-            textPaint.color = theme.text
-            textPaint.textSize = if (code == Codes.LETTERS) barH * 0.3f else barH * 0.4f
-            textPaint.typeface = Typeface.DEFAULT_BOLD
-            canvas.drawText(label, rect.centerX(), rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2, textPaint)
         }
     }
 

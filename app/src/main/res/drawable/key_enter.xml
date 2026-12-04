@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Enter: a thick bent stem with a solid arrowhead. Drawn for Butterfly to match the filled Material shift icon. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FF000000"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="2"
+        android:strokeLineJoin="round"
+        android:pathData="M15.5,3.5 L20.5,3.5 L20.5,16.5 L10.5,16.5 L10.5,20.5 L3.5,14 L10.5,7.5 L10.5,11.5 L15.5,11.5 Z" />
+</vector>

@@ -33,6 +33,8 @@ class Prefs(context: Context) {
     val keyPreview: Boolean get() = sp.getBoolean(KEY_PREVIEW, true)
     val symbolHints: Boolean get() = sp.getBoolean(SYMBOL_HINTS, true)
     val numberRow: Boolean get() = sp.getBoolean(NUMBER_ROW, false)
+    /** Split letter rows step half a key per row, like a regular keyboard. */
+    val splitStagger: Boolean get() = sp.getBoolean(SPLIT_STAGGER, true)
     val longPressMs: Int get() = sp.getInt(LONG_PRESS_MS, 350)
     /** A dedicated emoji key. Off: hold comma for emoji. */
     val emojiKey: Boolean get() = sp.getBoolean(EMOJI_KEY, false)
@@ -56,6 +58,7 @@ class Prefs(context: Context) {
         const val KEY_PREVIEW = "key_preview"
         const val SYMBOL_HINTS = "symbol_hints"
         const val NUMBER_ROW = "number_row"
+        const val SPLIT_STAGGER = "split_stagger"
         const val LONG_PRESS_MS = "long_press_ms"
         const val EMOJI_KEY = "emoji_key"
         const val RECENT_EMOJI = "recent_emoji"

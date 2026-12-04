@@ -346,6 +346,12 @@ class SettingsActivity : ComponentActivity() {
                 },
             )
             SliderRow("Width of each half", null, prefs.splitWidth, 25..45, 1, "%", Prefs.SPLIT_WIDTH)
+            SwitchRow(
+                "Stagger split rows",
+                "Each row half a key right of the one above, like a regular keyboard. Off: rows line up.",
+                Prefs.SPLIT_STAGGER,
+                prefs.splitStagger,
+            )
             SliderRow("Key height", null, prefs.keyHeight, 40..72, 1, " dp", Prefs.KEY_HEIGHT)
             SliderRow(
                 "Pause allowed inside a word",

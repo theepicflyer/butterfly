@@ -6,12 +6,12 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
-import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
+import io.github.theepicflyer.butterfly.R
 import io.github.theepicflyer.butterfly.decoder.KeyGeometry
 import io.github.theepicflyer.butterfly.decoder.Stroke
 import kotlin.math.abs
@@ -83,6 +83,10 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     var numberRow = false
         set(value) { if (field != value) { field = value; rebuild() } }
 
+    /** Split letter rows step half a key per row; off, they line up. */
+    var stagger = true
+        set(value) { if (field != value) { field = value; rebuild() } }
+
     /** A dedicated emoji key on the letters page. Without it, comma shows that holding it opens emoji. */
     var emojiKey = false
         set(value) { if (field != value) { field = value; rebuild() } }
@@ -108,7 +112,8 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         set(value) { if (field != value) { field = value; invalidate() } }
     var autoCaps = false
         set(value) { if (field != value) { field = value; invalidate() } }
-    var enterLabel = "⏎"
+    /** Drawable for the enter key: `key_enter`, or the field's action (`key_search`, `key_send`, ...). */
+    var enterIcon = R.drawable.key_enter
         set(value) { if (field != value) { field = value; invalidate() } }
 
     var theme = KeyboardTheme.from(context)
@@ -156,6 +161,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             bottomPad = 4 * density,
             numberRow = numberRow,
             emojiKey = emojiKey,
+            stagger = stagger,
         )
         model = m
         return m
@@ -488,6 +494,14 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     }
     private val rect = RectF()
     private val path = Path()
+    private val keyFont = KeyFont.get(context)
+    private val smallFont = KeyFont.get(context, opsz = 16) // ?123, ABC
+    private val spaceFont = KeyFont.get(context, 500, 14)
+    private val hintFont = KeyFont.get(context, opsz = 12)
+    private val bubbleFont = KeyFont.get(context, opsz = 28)
+    private val icons = HashMap<Int, KeyIcon>()
+
+    private fun icon(resId: Int) = icons.getOrPut(resId) { KeyIcon(context, resId) }
 
     override fun onDraw(canvas: Canvas) {
         val m = model ?: return
@@ -517,35 +531,51 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             rect.set(k.left + gap, k.top + gap, k.right - gap, k.bottom - gap)
             canvas.drawRoundRect(rect, radius, radius, keyPaint)
 
+            val fg = if (isEnter || shiftLit) theme.onAccent else theme.text
+            val iconId = when (code) {
+                Codes.EMOJI -> R.drawable.key_emoji
+                Codes.SHIFT -> if (shiftState == 2) R.drawable.key_shift_lock else R.drawable.key_shift
+                Codes.DELETE -> R.drawable.key_backspace
+                Codes.ENTER -> enterIcon
+                else -> 0
+            }
+            if (iconId != 0) {
+                val size = m.keyH * if (code == Codes.SHIFT) 0.52f else 0.48f
+                icon(iconId).draw(canvas, rect.centerX(), rect.centerY(), size, fg)
+                continue
+            }
             val label: String
-            var size = m.keyH * 0.40f
             when (code) {
-                Codes.EMOJI -> { label = "☺\uFE0E"; size = m.keyH * 0.42f }
-                Codes.SHIFT -> { label = if (shiftState == 2) "⇪" else "⇧"; size = m.keyH * 0.42f }
-                Codes.DELETE -> { label = "⌫"; size = m.keyH * 0.38f }
-                Codes.ENTER -> { label = enterLabel; size = if (enterLabel.length > 1) m.keyH * 0.28f else m.keyH * 0.40f }
                 Codes.SPACE -> {
                     label = spaceLabel ?: ""
-                    size = m.keyH * 0.26f
+                    textPaint.textSize = m.keyH * 0.26f
+                    textPaint.typeface = spaceFont
                 }
-                Codes.SYMBOLS, Codes.LETTERS, Codes.SYMBOLS2 -> { label = k.spec.label; size = m.keyH * 0.28f }
-                else -> label = if (k.spec.isLetter && upper) k.spec.label.uppercase() else k.spec.label
+                Codes.SYMBOLS, Codes.LETTERS, Codes.SYMBOLS2 -> {
+                    label = k.spec.label
+                    textPaint.textSize = m.keyH * 0.28f
+                    textPaint.typeface = smallFont
+                }
+                else -> {
+                    label = if (k.spec.isLetter && upper) k.spec.label.uppercase() else k.spec.label
+                    textPaint.textSize = m.keyH * 0.40f
+                    textPaint.typeface = keyFont
+                }
             }
-            if (label.isEmpty()) continue
-            textPaint.color = when {
-                isEnter || shiftLit -> theme.onAccent
-                code == Codes.SPACE -> theme.textDim
-                else -> theme.text
+            if (label.isNotEmpty()) {
+                textPaint.color = if (code == Codes.SPACE) theme.textDim else fg
+                val ty = rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2
+                canvas.drawText(label, rect.centerX(), ty, textPaint)
             }
-            textPaint.textSize = size
-            textPaint.typeface = if (k.spec.isLetter || code == Codes.SPACE || k.spec.label[0].isDigit()) Typeface.DEFAULT else Typeface.DEFAULT_BOLD
-            val ty = rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2
-            canvas.drawText(label, rect.centerX(), ty, textPaint)
             val hint = k.spec.hint
             // The comma's emoji face always shows: it is the only way to emoji without the emoji key.
-            if (hint != null && (symbolHints || code == ','.code)) {
+            if (hint == Layouts.EMOJI_HINT) {
+                val s = m.keyH * 0.26f
+                icon(R.drawable.key_emoji).draw(canvas, rect.right - 4 * density - s / 2, rect.top + 3 * density + s / 2, s, theme.textDim)
+            } else if (hint != null && symbolHints) {
                 hintPaint.color = theme.textDim
                 hintPaint.textSize = m.keyH * 0.2f
+                hintPaint.typeface = hintFont
                 canvas.drawText(hint, rect.right - 5 * density, rect.top + hintPaint.textSize + 2 * density, hintPaint)
             }
         }
@@ -568,7 +598,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             val label = if (p.isLetter && upper) k.spec.label.uppercase() else k.spec.label
             textPaint.color = theme.text
             textPaint.textSize = m.keyH * 0.5f
-            textPaint.typeface = Typeface.DEFAULT
+            textPaint.typeface = bubbleFont
             canvas.drawText(label, left + w / 2, (top + bottom) / 2 - (textPaint.descent() + textPaint.ascent()) / 2, textPaint)
         }
     }
@@ -589,7 +619,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             }
             textPaint.color = if (i == pp.selected) theme.onAccent else theme.text
             textPaint.textSize = m.keyH * 0.38f
-            textPaint.typeface = Typeface.DEFAULT
+            textPaint.typeface = keyFont
             val cy = b - pp.cellH / 2
             canvas.drawText(item, l + pp.cellW / 2, cy - (textPaint.descent() + textPaint.ascent()) / 2, textPaint)
         }
