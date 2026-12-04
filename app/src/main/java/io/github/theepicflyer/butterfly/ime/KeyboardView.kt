@@ -301,12 +301,12 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                 session?.swiped = true
             }
         } else if (p.key.code == Codes.SPACE) {
-            if (!p.cursorMode && abs(x - p.x0) > m.keyW * 0.6f) {
+            if (!p.cursorMode && abs(x - p.x0) > SLIDE_START_DP * density) {
                 p.cursorMode = true
                 p.cursorAnchor = x
             }
             if (p.cursorMode) {
-                val step = m.keyW * 0.33f
+                val step = CURSOR_STEP_DP * density
                 val n = ((x - p.cursorAnchor) / step).toInt()
                 if (n != 0) {
                     haptics.repeat()
@@ -316,9 +316,9 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             }
         } else if (p.key.code == Codes.DELETE) {
             val dx = x - p.x0
-            if (!p.deleteMode && session == null && dx < -m.keyW * 0.6f) p.deleteMode = true
+            if (!p.deleteMode && session == null && dx < -SLIDE_START_DP * density) p.deleteMode = true
             if (p.deleteMode) {
-                val n = floor(-dx / (m.keyW * 0.6f)).toInt().coerceAtLeast(0)
+                val n = floor(-dx / (DELETE_STEP_DP * density)).toInt().coerceAtLeast(0)
                 if (n != p.deleteWords) {
                     p.deleteWords = n
                     haptics.repeat()
@@ -665,5 +665,12 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         /** Key widths a finger must slide before a touch counts as a swipe. */
         const val TAP_SLOP = 0.45f
         const val FADE_MS = 260L
+        /**
+         * Slides on space and backspace are measured in dp, not key widths, so they feel
+         * the same folded (keys ≈ 40 dp) and split (keys ≈ 54 dp).
+         */
+        const val SLIDE_START_DP = 24f
+        const val CURSOR_STEP_DP = 16f
+        const val DELETE_STEP_DP = 48f
     }
 }
