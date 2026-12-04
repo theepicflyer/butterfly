@@ -333,9 +333,25 @@ class KeyboardViewTest {
             val step = if (stagger) 0.5f else 0f
             assertEquals(step, (left('a') - left('q')) / m.keyW, 1e-3f)
             assertEquals(step, (left('h') - left('y')) / m.keyW, 1e-3f)
+            // A 1.5-wide shift when staggered, so Z is a whole key right of A.
+            assertEquals(1f + step, (left('z') - left('q')) / m.keyW, 1e-3f)
             assertEquals(left('y'), left('b'), 1e-3f)
             assertTrue(m.keys.none { it.code == '\''.code })
         }
+    }
+
+    @Test
+    fun splitHalvesKeepClearOfTheScreenEdges() {
+        val kv = keyboard(2076, Recorder())
+        val density = kv.resources.displayMetrics.density
+        assertEquals(12 * density, kv.keyFor('q'.code)!!.left, 0.5f)
+        assertEquals(2076 - 12 * density, kv.keyFor(Codes.ENTER)!!.right, 0.5f)
+        kv.splitEdgeDp = 0f
+        kv.rebuild()
+        kv.measure(View.MeasureSpec.makeMeasureSpec(2076, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
+        assertEquals(0f, kv.keyFor('q'.code)!!.left, 0.5f)
+        // Folded, the full keyboard keeps its narrow edges.
+        assertEquals(3 * density, keyboard(1080, Recorder()).keyFor('q'.code)!!.left, 0.5f)
     }
 
     @Test

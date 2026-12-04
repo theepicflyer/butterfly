@@ -100,10 +100,11 @@ object Layouts {
         }
         val rows: List<RowBuilder> = when (page) {
             Page.LETTERS -> listOf(
-                // Staggered: each row half a key right of the one above, as on a normal keyboard.
+                // Staggered: each row right of the one above, as on a normal keyboard: A half a
+                // key, Z a whole key more behind a 1.5-wide shift (V ends under G).
                 l(0).chars("q w e r t"),
                 l(1).skip(step).chars("a s d f g"),
-                l(2).key("shift", Codes.SHIFT).chars("z x c v"),
+                l(2).key("shift", Codes.SHIFT, 1f + step).chars("z x c v"),
                 l(3).key("?123", Codes.SYMBOLS).key(",").apply {
                     if (emojiKey) key("emoji", Codes.EMOJI).key("space", Codes.SPACE, 2f) else key("space", Codes.SPACE, 3f)
                 },
