@@ -321,6 +321,19 @@ class KeyboardViewTest {
     }
 
     @Test
+    fun splitRowsStaggerUnlessTurnedOff() {
+        for (stagger in listOf(true, false)) {
+            val m = KeyboardModel.place(Page.LETTERS, true, 2076f, 140f, 0.34f, 8f, 0f, 0f, stagger = stagger)
+            fun left(c: Char) = m.keys.single { it.code == c.code }.left
+            val step = if (stagger) 0.5f else 0f
+            assertEquals(step, (left('a') - left('q')) / m.keyW, 1e-3f)
+            assertEquals(step, (left('h') - left('y')) / m.keyW, 1e-3f)
+            assertEquals(left('y'), left('b'), 1e-3f)
+            assertTrue(m.keys.none { it.code == '\''.code })
+        }
+    }
+
+    @Test
     fun slidingLeftFromDeleteSelectsWords() {
         val rec = Recorder()
         val kv = keyboard(2076, rec)

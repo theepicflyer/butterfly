@@ -83,6 +83,10 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     var numberRow = false
         set(value) { if (field != value) { field = value; rebuild() } }
 
+    /** Split letter rows step half a key per row; off, they line up. */
+    var stagger = true
+        set(value) { if (field != value) { field = value; rebuild() } }
+
     /** A dedicated emoji key on the letters page. Without it, comma shows that holding it opens emoji. */
     var emojiKey = false
         set(value) { if (field != value) { field = value; rebuild() } }
@@ -157,6 +161,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             bottomPad = 4 * density,
             numberRow = numberRow,
             emojiKey = emojiKey,
+            stagger = stagger,
         )
         model = m
         return m

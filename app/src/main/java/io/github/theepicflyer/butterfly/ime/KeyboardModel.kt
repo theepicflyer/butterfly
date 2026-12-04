@@ -57,11 +57,18 @@ object Layouts {
 
     /**
      * Keys for [page]. With [numberRow], the letters page gets a row of digits on top. With
-     * [emojiKey], the letters page has an emoji key; without it, holding comma opens emoji.
+     * [emojiKey], the letters page has an emoji key; without it, holding comma opens emoji. With
+     * [stagger], split letter rows step half a key per row; without it they line up.
      * Hints and long-press characters are filled in from [LETTER_HINTS], [ACCENTS] and [ALTERNATES].
      */
-    fun build(page: Page, split: Boolean, numberRow: Boolean = false, emojiKey: Boolean = false): List<KeySpec> {
-        val keys = if (split) buildSplit(page, numberRow, emojiKey) else buildFull(page, numberRow, emojiKey)
+    fun build(
+        page: Page,
+        split: Boolean,
+        numberRow: Boolean = false,
+        emojiKey: Boolean = false,
+        stagger: Boolean = true,
+    ): List<KeySpec> {
+        val keys = if (split) buildSplit(page, numberRow, emojiKey, stagger) else buildFull(page, numberRow, emojiKey)
         val digitsOnTop = numberRow && page == Page.LETTERS
         for (k in keys) {
             if (k.isLetter) {
@@ -81,7 +88,8 @@ object Layouts {
     /** Number of rows on [page]. */
     fun rows(page: Page, numberRow: Boolean): Int = if (numberRow && page == Page.LETTERS) 5 else 4
 
-    private fun buildSplit(page: Page, numberRow: Boolean, emojiKey: Boolean): List<KeySpec> {
+    private fun buildSplit(page: Page, numberRow: Boolean, emojiKey: Boolean, stagger: Boolean): List<KeySpec> {
+        val step = if (stagger) 0.5f else 0f
         val out = ArrayList<KeySpec>()
         val top = if (numberRow && page == Page.LETTERS) 1 else 0
         fun l(y: Int) = RowBuilder(0, (y + top).toFloat())
@@ -92,15 +100,15 @@ object Layouts {
         }
         val rows: List<RowBuilder> = when (page) {
             Page.LETTERS -> listOf(
-                // Each row half a key right of the one above, as on a normal keyboard.
+                // Staggered: each row half a key right of the one above, as on a normal keyboard.
                 l(0).chars("q w e r t"),
-                l(1).skip(0.5f).chars("a s d f g"),
+                l(1).skip(step).chars("a s d f g"),
                 l(2).key("shift", Codes.SHIFT).chars("z x c v"),
                 l(3).key("?123", Codes.SYMBOLS).key(",").apply {
                     if (emojiKey) key("emoji", Codes.EMOJI).key("space", Codes.SPACE, 2f) else key("space", Codes.SPACE, 3f)
                 },
                 r(0).chars("y u i o p"),
-                r(1).skip(0.5f).chars("h j k l"),
+                r(1).skip(step).chars("h j k l"),
                 r(2).chars("b n m").key("del", Codes.DELETE, 2f),
                 r(3).key("space", Codes.SPACE, 2f).key(".").key("enter", Codes.ENTER, 2f),
             )
@@ -279,8 +287,9 @@ class KeyboardModel(
             bottomPad: Float,
             numberRow: Boolean = false,
             emojiKey: Boolean = false,
+            stagger: Boolean = true,
         ): KeyboardModel {
-            val specs = Layouts.build(page, split, numberRow, emojiKey)
+            val specs = Layouts.build(page, split, numberRow, emojiKey, stagger)
             val totalH = letterRowH * Layouts.rows(Page.LETTERS, numberRow)
             val keyH = totalH / Layouts.rows(page, numberRow)
             val placed = ArrayList<PlacedKey>(specs.size)
