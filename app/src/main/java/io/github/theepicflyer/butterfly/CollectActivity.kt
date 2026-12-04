@@ -147,11 +147,12 @@ class CollectActivity : ComponentActivity() {
         super.onPause()
     }
 
-    /** A word was swiped (or deleted). Every word swiped: show it finished for a moment, then move on. */
+    /** A word was swiped or tapped (or deleted). Every word done: show it finished for a moment, then move on. */
     private fun progress() {
         word = CollectLog.word
         handler.removeCallbacks(moveOn)
         if (word >= CollectLog.words(phrase).size) handler.postDelayed(moveOn, FINISHED_MS)
+        updateStats()
     }
 
     /** On to the next phrase, with a rising buzz when this one was finished. */

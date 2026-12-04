@@ -18,6 +18,8 @@ class Prefs(context: Context) {
 
     val layoutMode: String get() = sp.getString(LAYOUT_MODE, "auto") ?: "auto"
     val splitWidth: Int get() = sp.getInt(SPLIT_WIDTH, 34)
+    /** dp between each split half and the side of the screen. */
+    val splitEdge: Int get() = sp.getInt(SPLIT_EDGE, 12)
     val keyHeight: Int get() = sp.getInt(KEY_HEIGHT, 54)
     val graceMs: Int get() = sp.getInt(GRACE_MS, 90)
     /** 0 off, 1 light, 2 medium, 3 strong. Older versions stored an on/off switch. */
@@ -47,6 +49,7 @@ class Prefs(context: Context) {
         const val NAME = "butterfly"
         const val LAYOUT_MODE = "layout_mode" // auto | split | full
         const val SPLIT_WIDTH = "split_width" // percent of screen width per half
+        const val SPLIT_EDGE = "split_edge"
         const val KEY_HEIGHT = "key_height" // dp
         const val GRACE_MS = "grace_ms" // both thumbs may be up this long inside one word
         const val VIBRATE = "vibrate" // old on/off switch, read only for migration

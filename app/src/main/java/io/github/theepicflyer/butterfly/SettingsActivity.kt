@@ -355,6 +355,11 @@ class SettingsActivity : ComponentActivity() {
                 prefs.oneRow,
             )
             SliderRow("Width of each half", null, prefs.splitWidth, 25..45, 1, "%", Prefs.SPLIT_WIDTH)
+            SliderRow(
+                "Space at the screen edges",
+                "Between each half and the side of the screen.",
+                prefs.splitEdge, 0..40, 1, " dp", Prefs.SPLIT_EDGE,
+            )
             SwitchRow(
                 "Stagger split rows",
                 "Each row half a key right of the one above, like a regular keyboard. Off: rows line up.",

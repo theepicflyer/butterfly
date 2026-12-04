@@ -72,8 +72,11 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
      */
     private var resumed: String? = null
 
-    /** The current swiped word was saved on the collection screen. */
+    /** The current word moved the collection screen on a word (deleting it steps back). */
     private var collected = false
+
+    /** The tap session in progress began a new word (not more letters for the one being typed). */
+    private var tapsStartWord = false
 
     /** A space is owed before the next word (after picking a suggestion). */
     private var phantomSpace = false
@@ -198,6 +201,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         val kv = keyboard ?: return
         kv.layoutMode = prefs.layoutMode
         kv.halfFraction = prefs.splitWidth / 100f
+        kv.splitEdgeDp = prefs.splitEdge.toFloat()
         kv.keyHeightDp = prefs.keyHeight.toFloat()
         kv.haptics.strength = prefs.vibration
         kv.haptics.swipeFeel = prefs.swipeFeel
@@ -370,6 +374,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
             startTypingWord(ic)
             ic.endBatchEdit()
             snapshot = Snapshot(composing.toString(), ArrayList(tapX), ArrayList(tapY), shift, autoCaps, userCapitalized)
+            tapsStartWord = composing.isEmpty()
         }
         val s = snapshot!!
         composing.setLength(0)
@@ -392,7 +397,15 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         shift = if (s.shift == SHIFT_LOCKED) SHIFT_LOCKED else SHIFT_OFF
         autoCaps = false
         ic.setComposingText(composing, 1)
-        if (sessionDone) snapshot = null
+        if (sessionDone) {
+            snapshot = null
+            // On the collection screen a tapped word counts as a word too (two thumbs often
+            // tap short words like "of" instead of sliding). It isn't saved: there is no swipe.
+            if (tapsStartWord && collecting && CollectLog.phrase != null && CollectLog.label != null) {
+                CollectLog.advance()
+                collected = true
+            }
+        }
         updateSuggestions()
         updateKeyboardState()
     }
@@ -611,6 +624,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
                     tapY.removeAt(tapY.size - 1)
                 }
                 if (composing.isEmpty()) {
+                    if (collected) CollectLog.back()
                     ic.setComposingText("", 1)
                     ic.finishComposingText()
                     resetWord()

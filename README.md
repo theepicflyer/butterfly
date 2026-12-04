@@ -41,7 +41,7 @@ A release is published automatically when a change that bumps `versionName` in `
 
 ![Incognito field](docs/keyboard-incognito.png)
 
-Left half: `q w e r t / a s d f g / z x c v`. Right half: `y u i o p / h j k l / b n m`. Rows are staggered half a key, as on a regular keyboard (turn off "Stagger split rows" to line them up). Apostrophe is on the symbols page and on hold-period.
+Left half: `q w e r t / a s d f g / z x c v`. Right half: `y u i o p / h j k l / b n m`. Rows are staggered as on a regular keyboard: A half a key right of Q, Z a whole key right of A behind a wide shift key (turn off "Stagger split rows" to line them up). The halves sit a little in from the screen edges ("Space at the screen edges"). Apostrophe is on the symbols page and on hold-period.
 
 ## One-row letters
 
@@ -59,7 +59,7 @@ Tap the arrows at the right end of the suggestion bar to put all the letters in 
 
 ## Settings
 
-One-row letters, number row, emoji key (off: hold comma for emoji), long-press symbol hints, popup on key press, long-press delay, auto-capitalization (follows each app's sentence-caps setting; also "i" → "I"), double-space period, split mode (auto when the screen is at least 600 dp wide, always, or never), width of each half, staggered or aligned split rows, key height, how long both thumbs may be up mid-word, vibration strength (off, light, medium, strong), feeling the swipe as it moves, a double tick when a swiped word is recognized, swipe trails, autocorrect, offensive-word filter, and word learning. Words you type twice that aren't in the dictionary are learned; names you capitalize twice stay capitalized.
+One-row letters, number row, emoji key (off: hold comma for emoji), long-press symbol hints, popup on key press, long-press delay, auto-capitalization (follows each app's sentence-caps setting; also "i" → "I"), double-space period, split mode (auto when the screen is at least 600 dp wide, always, or never), width of each half, space between each half and the screen edge, staggered or aligned split rows, key height, how long both thumbs may be up mid-word, vibration strength (off, light, medium, strong), feeling the swipe as it moves, a double tick when a swiped word is recognized, swipe trails, autocorrect, offensive-word filter, and word learning. Words you type twice that aren't in the dictionary are learned; names you capitalize twice stay capitalized.
 
 ## Privacy and swipe recording
 
@@ -73,7 +73,7 @@ Butterfly has no internet permission. It stores only the learned-words file and,
 
 Add `-Dgrid='sigma=0.3;lm=1.2|sigma=0.4'` to compare decoder settings, or `-Dexplain='12:the,tge'` to see why a recorded swipe (line 12, from 0) scored those words as it did.
 
-"Collect test swipes" opens a screen that shows ready-made everyday phrases (`assets/phrases_en.txt`) to swipe one word at a time. Each swipe in that screen's text field is saved as the next word of the phrase (`label`), whatever it was read as, so the file holds nothing you wrote yourself and the labels need no checking. The word to swipe is highlighted and moves on with every swipe. When every word has had a swipe, the phone buzzes and the next phrase slides in. Deleting a swiped word steps back one word; "Skip phrase" moves on without finishing. "Save…" exports the file. Collected files go in `app/src/test/recordings/`, where `RecordedSwipesTest` replays them on every test run.
+"Collect test swipes" opens a screen that shows ready-made everyday phrases (`assets/phrases_en.txt`) to swipe one word at a time. Each swipe in that screen's text field is saved as the next word of the phrase (`label`), whatever it was read as, so the file holds nothing you wrote yourself and the labels need no checking. The word to swipe is highlighted and moves on with every swipe, and with every tapped word (short words often get tapped with two thumbs; those aren't saved). When every word has had a swipe, the phone buzzes and the next phrase slides in. Deleting a swiped word steps back one word; "Skip phrase" moves on without finishing. "Save…" exports the file. Collected files go in `app/src/test/recordings/`, where `RecordedSwipesTest` replays them on every test run.
 
 ## How the decoder works
 
@@ -89,7 +89,7 @@ Accuracy on simulated noisy swipes (`DecoderAccuracyTest`):
 
 | | top-1 | top-3 |
 |---|---|---|
-| Two thumbs, split, common words | 93% | 99% |
+| Two thumbs, split, common words | 92% | 99% |
 | Two thumbs, split, random words from the top 10k | 87% | 97% |
 | One finger, full layout, common words | 87% | 95% |
 | One row, two thumbs, split, common words | 78% | 92% |
@@ -99,7 +99,7 @@ Accuracy on simulated noisy swipes (`DecoderAccuracyTest`):
 
 On one row, the decoder moves every touch onto the row and reads only left-right position. The same settings scored best there; none of the decoder's tuning knobs moved one-row accuracy by more than a point or two. Tapped words on one row are corrected right 97% of the time in simulation (taps aimed within 0.2 key widths).
 
-On a real recording of 186 two-thumb swipes on the folded phone (intended words checked by hand), top-1 is 80%; before strokes could cross the middle it was 60%. On the first collected recording (137 swipes, 80 folded and 57 split) it is 77% (87% top-3). `RecordedSwipesTest` replays the collected recordings in `app/src/test/recordings/` and fails if top-1 drops below a floor.
+On a real recording of 186 two-thumb swipes on the folded phone (intended words checked by hand), top-1 is 80%; before strokes could cross the middle it was 60%. On the collected recordings (156 swipes, folded and split) it is 79%. `RecordedSwipesTest` replays the collected recordings in `app/src/test/recordings/` and fails if top-1 drops below a floor.
 
 Decoding takes about 3 ms per word on a desktop JVM, two to three times that on one row (more words fit a one-dimensional path).
 

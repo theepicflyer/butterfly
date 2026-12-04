@@ -65,6 +65,9 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     // ---- configuration ----
     var layoutMode = "auto"
     var halfFraction = 0.34f
+
+    /** Space between each split half and the side of the screen. */
+    var splitEdgeDp = 12f
     var keyHeightDp = 54f
     val haptics = Haptics(context)
 
@@ -188,7 +191,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         page, splitFor(width), width.toFloat(),
         letterRowH = keyHeightDp * density,
         halfFraction = halfFraction,
-        edgePad = 3 * density,
+        edgePad = (if (splitFor(width)) splitEdgeDp else 3f) * density,
         topPad = 4 * density,
         bottomPad = 4 * density,
         numberRow = numberRow,

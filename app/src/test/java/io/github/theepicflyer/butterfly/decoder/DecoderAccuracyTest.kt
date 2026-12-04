@@ -22,9 +22,9 @@ class DecoderAccuracyTest {
 
         // Pixel 10 Pro Fold: inner screen ~2076 px wide, cover screen ~1080 px wide, ~2.6 px/dp.
         val splitGeo: KeyGeometry =
-            KeyboardModel.place(Page.LETTERS, true, 2076f, 146f, 0.34f, 21f, 0f, 0f).geometry
+            KeyboardModel.place(Page.LETTERS, true, 2076f, 146f, 0.34f, 31f, 0f, 0f).geometry
         val fullGeo: KeyGeometry =
-            KeyboardModel.place(Page.LETTERS, false, 1080f, 140f, 0.34f, 8f, 0f, 0f).geometry
+            KeyboardModel.place(Page.LETTERS, false, 1080f, 140f, 0.34f, 31f, 0f, 0f).geometry
 
         /** The one-row layout ([Layouts.ROW_FULL]), unfolded (split) and folded. */
         val rowSplitGeo: KeyGeometry =

@@ -360,17 +360,24 @@ class EditingTest {
             assertEquals(2, CollectLog.word)
             edit.setText("") // the field can lose its text (the screen is recreated when unfolding)
             ime.onStartInputView(info, true)
-            swipe("are")
+            // A tapped word (two thumbs tap short words) counts as a word but isn't saved.
+            tap("are")
+            assertEquals(3, CollectLog.word)
+            ime.onKey(Codes.SPACE)
+            tap("x")
+            assertEquals(4, CollectLog.word)
+            ime.onKey(Codes.DELETE) // deleted: back to "asleep"
+            assertEquals(3, CollectLog.word)
             swipe("kitchen") // a wrong word still counts as "asleep"
             assertEquals(4, CollectLog.word)
             swipe("now") // past the end of the phrase: not saved
             waitForCollected()
             val recs = file.readLines().map { JSONObject(it) }
-            assertEquals(listOf("the", "kids", "kids", "are", "asleep"), recs.map { it.getString("label") })
+            assertEquals(listOf("the", "kids", "kids", "asleep"), recs.map { it.getString("label") })
             assertTrue(recs.all { it.getString("phrase") == "the kids are asleep" })
             assertEquals(26, recs[0].getJSONArray("keys").length())
             assertTrue(recs[0].getJSONArray("cand").length() >= 1)
-            assertEquals("kitchen", recs[4].getJSONArray("cand").getString(0))
+            assertEquals("kitchen", recs[3].getJSONArray("cand").getString(0))
         } finally {
             CollectLog.hide()
             CollectLog.delete(ime)
