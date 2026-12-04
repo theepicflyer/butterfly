@@ -1,0 +1,53 @@
+package io.github.theepicflyer.butterfly.decoder
+
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * Re-decodes the real swipes checked into `src/test/recordings/` and fails if top-1 accuracy
+ * drops below [MIN_TOP1]. Real thumbs do things the simulator doesn't (crossing the middle,
+ * drifting after the last letter, sloppy timing), so this is the main guard on the decoder.
+ *
+ * Adding a recording: save it from the collection screen (Settings → Collect test swipes), where
+ * every swipe already has its "label" (the word it was meant to be), put it in that folder, and
+ * reset [MIN_TOP1] to just below the new combined score. Only check in collected recordings: the
+ * everyday recording from the settings screen holds what the person actually wrote.
+ *
+ * Skipped while the folder is empty.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class RecordedSwipesTest {
+    @Test
+    fun recordedSwipes() {
+        val lex = DecoderAccuracyTest.lex
+        val files = Recordings.dir.listFiles { f -> f.name.endsWith(".jsonl") }.orEmpty().sortedBy { it.name }
+        assumeTrue("no recordings in ${Recordings.dir}", files.isNotEmpty())
+        val dec = GestureDecoder(lex)
+        var n = 0
+        var top1 = 0
+        for (f in files) {
+            val loaded = Recordings.load(f, lex)
+            val score = Recordings.score(dec, loaded.samples)
+            println("${f.name}: $score (skipped ${loaded.noTarget} unlabeled, ${loaded.unknown} not in the dictionary)")
+            score.misses.forEach { println("  miss: $it") }
+            n += score.n
+            top1 += score.top1
+        }
+        val acc = top1.toDouble() / n
+        println("all recordings: top1=%.1f%% of %d".format(acc * 100, n))
+        assertTrue("recorded swipes top-1 %.1f%% < %.0f%%".format(acc * 100, MIN_TOP1 * 100), acc >= MIN_TOP1)
+    }
+
+    companion object {
+        /**
+         * To be set just below the score of the first checked-in recording. A private recording of
+         * 186 folded two-thumb swipes, labeled by hand, scores 80.1%.
+         */
+        const val MIN_TOP1 = 0.79
+    }
+}

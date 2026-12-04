@@ -14,8 +14,8 @@ android {
         applicationId = "io.github.theepicflyer.butterfly"
         minSdk = 29
         targetSdk = 36
-        versionCode = 9
-        versionName = "0.5.3"
+        versionCode = 10
+        versionName = "0.6.0"
     }
 
     buildFeatures {
@@ -57,6 +57,7 @@ android {
             it.systemProperty("tune", System.getProperty("tune") ?: "false")
             System.getProperty("grid")?.let { g -> it.systemProperty("grid", g) }
             System.getProperty("replay")?.let { r -> it.systemProperty("replay", r) }
+            System.getProperty("explain")?.let { x -> it.systemProperty("explain", x) }
         }
     }
 }

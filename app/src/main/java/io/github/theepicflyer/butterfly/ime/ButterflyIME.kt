@@ -46,6 +46,9 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
     private var suggestionsAllowed = true
     private var autocorrectAllowed = true
     private var learnAllowed = true
+
+    /** The field is the collection screen's: swipes go to [CollectLog], nothing is learned. */
+    private var collecting = false
     private var multiLine = false
     private var enterAction = EditorInfo.IME_ACTION_NONE
     private var privacy = Privacy.NONE
@@ -94,6 +97,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         prefs.sp.registerOnSharedPreferenceChangeListener(this)
         Core.load(this) { updateSuggestions() }
         SwipeLog.init(this)
+        CollectLog.init(this)
     }
 
     override fun onDestroy() {
@@ -277,6 +281,9 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         autocorrectAllowed = text && !password && !noSuggest && !urlOrEmail
         learnAllowed = text && !password && !noSuggest &&
             (info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) == 0
+        // Only our own app can be the collection screen; its phrases aren't the user's words.
+        collecting = text && !password && CollectLog.phrase != null && info.packageName == packageName
+        if (collecting) learnAllowed = false
         multiLine = text && (type and InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0
         privacy = when {
             password -> Privacy.PASSWORD
@@ -409,6 +416,8 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
             snapshot = null
         }
         if (!Core.ready || !gesturesAllowed) return
+        val collectPhrase = if (collecting) CollectLog.phrase else null
+        val label = collectPhrase?.let { CollectLog.expectedWord(it, ic.getTextBeforeCursor(2000, 0)) }
         val results = Core.decoder.decode(strokes, geometry, 8)
         if (results.isEmpty()) {
             updateSuggestions()
@@ -428,6 +437,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         }
         candidates = results.map { applyCase(it.entry.display, caseMode) }.distinct()
         if (recording) SwipeLog.gesture(strokes, geometry, keyboard?.isSplit == true, candidates)
+        if (collectPhrase != null) CollectLog.gesture(strokes, geometry, keyboard?.isSplit == true, candidates, collectPhrase, label)
         if (prefs.wordTick) keyboard?.haptics?.wordDone()
         composing.setLength(0)
         composing.append(candidates[0])

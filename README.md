@@ -45,7 +45,7 @@ Number row, emoji key (off: hold comma for emoji), long-press symbol hints, popu
 
 ## Privacy and swipe recording
 
-Butterfly has no internet permission. It stores only the learned-words file and, if you turn it on, a swipe recording.
+Butterfly has no internet permission. It stores only the learned-words file and, if you use them, a swipe recording and collected test swipes.
 
 "Record swipes on this phone" (off by default) shows a red dot on the left of the suggestion bar while it's on, and saves each swiped word to app storage that is excluded from backups: the stroke points, the key positions, the candidates shown, and the outcome (`kept`, `picked` another suggestion, or `deleted` plus the word written instead within 30 s). Nothing else typed is saved, and password, incognito and no-learning fields are never recorded. "Save recording…" exports it as JSON lines. To measure the decoder against a recording:
 
@@ -53,17 +53,19 @@ Butterfly has no internet permission. It stores only the learned-words file and,
 ./gradlew :app:testDebugUnitTest --tests '*ReplayTest*' -Dreplay=/path/to/butterfly-swipes.jsonl -i
 ```
 
-Add `-Dgrid='sigma=0.3;lm=1.2|sigma=0.4'` to compare decoder settings.
+Add `-Dgrid='sigma=0.3;lm=1.2|sigma=0.4'` to compare decoder settings, or `-Dexplain='12:the,tge'` to see why a recorded swipe (line 12, from 0) scored those words as it did.
+
+"Collect test swipes" opens a screen that shows ready-made everyday phrases (`assets/phrases_en.txt`) to swipe one word at a time. Each swipe in that screen's text field is saved with the word it was meant to be (`label`) and the phrase, so the file holds nothing you wrote yourself and the labels need no checking. The next word to swipe is highlighted; a phrase moves on by itself once it's written exactly, or with "Next phrase". Wrong words can be left in or deleted and swiped again. "Save…" exports the file. Collected files go in `app/src/test/recordings/`, where `RecordedSwipesTest` replays them on every test run.
 
 ## How the decoder works
 
 Code: `app/src/main/java/io/github/theepicflyer/butterfly/decoder/`.
 
 1. Touches from the first finger down until every finger has been up for a short gap (90 ms by default) form one word. If no finger slid, they were taps.
-2. With two or more strokes, each stroke belongs to the thumb whose half it started on. A candidate word is split into its left-half letters and right-half letters; the left strokes must trace the left letters and the right strokes the right letters.
+2. With two or more strokes, every letter of a candidate word is typed by one of the strokes, and each stroke traces its letters in order. A stroke normally types the letters on the half it started on, but a thumb may cross to the other half for a letter its path passes over (small cost per crossed letter). The decoder tries the possible ways to share the letters between strokes and keeps the cheapest. A stroke that rests on a key and then drifts toward the next letter, which the other thumb types, may be read as ending at the rest.
 3. Each stroke is compared with the ideal path through its letters' key centers using dynamic time warping. Extra terms check the start and end keys and penalize sharp turns with no key nearby (e.g. retracing E→R→E in "there").
-4. That spatial score is combined with word frequency (80,000 English words from [wordfreq](https://github.com/rspeer/wordfreq), see `tools/build_dictionary.py`).
-5. The best 40 are re-ranked by timing: for each place where the word switches thumbs, the earlier letter should have been reached before the later one.
+4. That spatial score is combined with word frequency (about 59,000 English words from [wordfreq](https://github.com/rspeer/wordfreq); rare ones are kept only if a spelling dictionary knows them, so web-text junk like "gte" is left out; see `tools/build_dictionary.py`).
+5. The best 40 are re-ranked by timing: for each place where the word switches strokes, the earlier letter should have been reached before the later one.
 
 Accuracy on simulated noisy swipes (`DecoderAccuracyTest`):
 
@@ -72,6 +74,8 @@ Accuracy on simulated noisy swipes (`DecoderAccuracyTest`):
 | Two thumbs, split, common words | 93% | 99% |
 | Two thumbs, split, random words from the top 10k | 87% | 97% |
 | One finger, full layout, common words | 87% | 95% |
+
+On a real recording of 186 two-thumb swipes on the folded phone (intended words checked by hand), top-1 is 80%; before strokes could cross the middle it was 60%. `RecordedSwipesTest` replays the collected recordings in `app/src/test/recordings/` and fails if top-1 drops below a floor.
 
 Decoding takes about 3 ms per word on a desktop JVM.
 
@@ -90,6 +94,6 @@ Key labels use [Google Sans Flex](https://github.com/googlefonts/googlesans-flex
 
 ## Known gaps
 
-- Tuned on simulated swipes; real recordings (see above) are the next step.
+- Tuned mostly on simulated swipes and one real recording; collected test swipes (see above) are the next step.
 - English only. No emoji search, skin tones, GIFs, clipboard or voice typing (long-press space to switch to Gboard for those).
 - No next-word prediction or emoji suggestions; suggestions are for the current word.

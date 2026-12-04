@@ -11,11 +11,13 @@ import kotlin.math.sqrt
 /**
  * Turns swipe paths from one finger or two thumbs into ranked words.
  *
- * Two-thumb model (inspired by KeyMonk): when a word is made of two or more strokes, each
- * stroke belongs to the thumb whose half of the keyboard it started on. A word's letters are
- * split by half ([KeyGeometry.SIDE]); the left thumb's strokes must trace the left-half
- * letters in order, and the right thumb's strokes the right-half letters. The moments each
- * thumb reaches its keys decide how the two halves interleave ("from" vs "form").
+ * Two-thumb model (inspired by KeyMonk): when a word is made of two or more strokes, every
+ * letter is typed by one of the strokes, each stroke traces its letters in word order, and
+ * the moments the strokes reach their letters interleave in word order ("from" vs "form").
+ * A stroke normally types the letters on the half it started on ([KeyGeometry.SIDE]), but a
+ * thumb may cross the middle to type a letter on the other half if its path passes that key
+ * (at a small cost per crossed letter). Each word's letters are assigned to strokes by a
+ * search over these choices, and the cheapest assignment counts.
  *
  * With a single stroke the whole word is traced by one finger (ordinary swipe typing).
  *
@@ -67,6 +69,29 @@ class GestureDecoder(private val lex: Lexicon) {
 
         /** How many best spatial+prior candidates get the timing check. */
         var rerank = 40
+
+        /**
+         * A stroke may type a letter on the other half only if its path comes this close to the
+         * key (key units).
+         */
+        var crossRadius = 1.0f
+
+        /** Cost per letter typed by a stroke that started on the other half. */
+        var crossWeight = 1f
+
+        /**
+         * Letter assignments where a stroke reaches a letter this much (ms) after the stroke
+         * typing the next letter are not considered at all.
+         */
+        var orderSlackMs = 400f
+
+        /**
+         * Cost of reading a stroke as ending at its last rest (the thumb rested on its last
+         * letter, then drifted toward the next one before lifting): a fixed part, plus a part
+         * per key of path dropped.
+         */
+        var driftFixed = 5f
+        var driftWeight = 1f
     }
 
     val params = Params()
@@ -93,15 +118,32 @@ class GestureDecoder(private val lex: Lexicon) {
         val t0: Long,
         /** Sharp turns in the path: x0, y0, x1, y1, ... */
         val corners: FloatArray,
-    )
+    ) {
+        /** Which half the stroke started on (0 = left). Set for multi-stroke words. */
+        var home = 0
+
+        /** Keys the path passes within [Params.crossRadius] of, plus the start and end keys. */
+        var nearMask = 0
+
+        /** First and last time (ms) the path is that close to each key. */
+        val nearFirst = FloatArray(26)
+        val nearLast = FloatArray(26)
+
+        /** The stroke cut at one of its last rests, for each rest it moved on from. */
+        var drifts: List<Drift> = emptyList()
+
+        /** End keys of the stroke or any of its drift cuts. */
+        var anyEndMask = endMask
+    }
+
+    /** A stroke cut at a rest ([prep]), the cost of the cut, and the dropped tail's start and direction. */
+    private class Drift(val prep: Prep, val cost: Float, val x: Float, val y: Float, val dx: Float, val dy: Float)
 
     // ---- per-entry pruning tables (built lazily, extended when the lexicon grows) ----
     private var built = 0
     private var firstAll = ByteArray(0)
     private var lastAll = ByteArray(0)
-    private val firstSide = arrayOf(ByteArray(0), ByteArray(0))
-    private val lastSide = arrayOf(ByteArray(0), ByteArray(0))
-    private val countSide = arrayOf(ByteArray(0), ByteArray(0))
+    private var letterMask = IntArray(0)
 
     private fun ensureTables() {
         val n = lex.size
@@ -110,27 +152,15 @@ class GestureDecoder(private val lex: Lexicon) {
             val cap = max(n, firstAll.size * 2)
             firstAll = firstAll.copyOf(cap)
             lastAll = lastAll.copyOf(cap)
-            for (s in 0..1) {
-                firstSide[s] = firstSide[s].copyOf(cap)
-                lastSide[s] = lastSide[s].copyOf(cap)
-                countSide[s] = countSide[s].copyOf(cap)
-            }
+            letterMask = letterMask.copyOf(cap)
         }
         for (w in built until n) {
             val keys = lex[w].keys
             firstAll[w] = keys[0]
             lastAll[w] = keys[keys.size - 1]
-            for (s in 0..1) {
-                firstSide[s][w] = -1
-                lastSide[s][w] = -1
-                countSide[s][w] = 0
-            }
-            for (k in keys) {
-                val s = KeyGeometry.SIDE[k.toInt()]
-                if (countSide[s][w].toInt() == 0) firstSide[s][w] = k
-                lastSide[s][w] = k
-                countSide[s][w] = (countSide[s][w] + 1).toByte()
-            }
+            var mask = 0
+            for (k in keys) mask = mask or (1 shl k.toInt())
+            letterMask[w] = mask
         }
         built = n
     }
@@ -146,12 +176,7 @@ class GestureDecoder(private val lex: Lexicon) {
     private val letterVertex = IntArray(Lexicon.MAX_LEN)
     private val minI = IntArray(maxS)
     private val maxI = IntArray(maxS)
-    private val seq = arrayOf(IntArray(Lexicon.MAX_LEN), IntArray(Lexicon.MAX_LEN))
-    private val seqPos = arrayOf(IntArray(Lexicon.MAX_LEN), IntArray(Lexicon.MAX_LEN))
-    private val seqLen = IntArray(2)
     private val maxStrokes = 8
-    private val dpBest = FloatArray(maxStrokes * (Lexicon.MAX_LEN + 1))
-    private val dpArg = IntArray(maxStrokes * (Lexicon.MAX_LEN + 1))
     private val letterTime = FloatArray(Lexicon.MAX_LEN)
     private val vertexTime = FloatArray(Lexicon.MAX_LEN)
 
@@ -161,19 +186,10 @@ class GestureDecoder(private val lex: Lexicon) {
      */
     fun decode(strokesIn: List<Stroke>, geo: KeyGeometry, maxResults: Int = 8): List<Result> {
         ensureTables()
-        if (strokesIn.isEmpty()) return emptyList()
-        val strokes = strokesIn.sortedBy { it.startTime }
-        val t0 = strokes[0].startTime
-        val preps = strokes.map { prepare(it, geo, t0) }
-        val sided = strokes.size >= 2
-        val chan = arrayOf(ArrayList<Prep>(), ArrayList<Prep>())
-        if (sided) {
-            for (p in preps) chan[KeyGeometry.SIDE[geo.nearestKey(p.x[0], p.y[0])]].add(p)
-        } else {
-            chan[0].add(preps[0])
-        }
-        if (chan[0].size > maxStrokes || chan[1].size > maxStrokes) return emptyList()
-        val userLen = FloatArray(2) { c -> chan[c].sumOf { it.length.toDouble() }.toFloat() }
+        if (strokesIn.isEmpty() || strokesIn.size > maxStrokes) return emptyList()
+        val preps = prepareAll(strokesIn, geo)
+        val multi = preps.size >= 2
+        val pr = if (multi) Pruning(preps) else null
 
         val k = max(params.rerank, maxResults)
         val topIdx = IntArray(k)
@@ -184,29 +200,17 @@ class GestureDecoder(private val lex: Lexicon) {
         for (w in 0 until lex.size) {
             val e = lex[w]
             if (e.blocked) continue
-            if (sided) {
-                var ok = true
-                for (c in 0..1) {
-                    val cnt = countSide[c][w].toInt()
-                    val ch = chan[c]
-                    if (ch.isEmpty()) {
-                        if (cnt > 0) { ok = false; break }
-                    } else {
-                        if (cnt < ch.size ||
-                            (ch[0].startMask and (1 shl firstSide[c][w].toInt())) == 0 ||
-                            (ch[ch.size - 1].endMask and (1 shl lastSide[c][w].toInt())) == 0
-                        ) { ok = false; break }
-                    }
-                }
-                if (!ok) continue
+            val spatial: Float
+            if (pr != null) {
+                if (!pr.admits(w, e)) continue
+                spatial = assignCost(e, preps, geo, withTiming = false)
             } else {
-                val p = chan[0][0]
+                val p = preps[0]
                 if ((p.startMask and (1 shl firstAll[w].toInt())) == 0 ||
                     (p.endMask and (1 shl lastAll[w].toInt())) == 0
                 ) continue
+                spatial = singleCost(e, p, geo)
             }
-
-            val spatial = spatialCost(e, sided, chan, userLen, geo)
             if (spatial >= INF) continue
             val score = -spatial + params.lmWeight * e.prior
 
@@ -223,53 +227,91 @@ class GestureDecoder(private val lex: Lexicon) {
         }
 
         val results = ArrayList<Result>(topN)
-        val needTiming = sided && chan[0].isNotEmpty() && chan[1].isNotEmpty()
         for (i in 0 until topN) {
             val e = lex[topIdx[i]]
             var score = topScore[i]
-            if (needTiming) score -= timingPenalty(e, chan, geo)
+            if (multi) {
+                val cost = assignCost(e, preps, geo, withTiming = true)
+                if (cost >= INF) continue
+                score = -cost + params.lmWeight * e.prior
+            }
             results.add(Result(e, score))
         }
         results.sortByDescending { it.score }
         return if (results.size > maxResults) results.subList(0, maxResults).toList() else results
     }
 
-    private fun spatialCost(
-        e: Lexicon.Entry,
-        sided: Boolean,
-        chan: Array<ArrayList<Prep>>,
-        userLen: FloatArray,
-        geo: KeyGeometry,
-    ): Float {
-        fillSequences(e, sided)
-        var spatial = 0f
-        for (c in 0..1) {
-            if (chan[c].isEmpty()) continue
-            if (seqLen[c] == 0) return INF
-            if (chan[c].size == 1 && !lengthPlausible(seq[c], seqLen[c], geo, chan[c][0], userLen[c])) return INF
-            spatial += channelCost(chan[c], seq[c], seqLen[c], geo, track = false)
-            if (spatial >= INF) return INF
+    private fun prepareAll(strokesIn: List<Stroke>, geo: KeyGeometry): List<Prep> {
+        val strokes = strokesIn.sortedBy { it.startTime }
+        val t0 = strokes[0].startTime
+        val preps = strokes.map { prepare(it, geo, t0) }
+        if (preps.size >= 2) {
+            for ((i, p) in preps.withIndex()) {
+                prepareNear(p, geo)
+                val raw = strokes[i]
+                val total = raw.pathLength()
+                p.drifts = driftCuts(raw).map { cut ->
+                    val kept = Stroke(raw.xs.copyOf(cut + 1), raw.ys.copyOf(cut + 1), raw.ts.copyOf(cut + 1))
+                    val d = prepare(kept, geo, t0)
+                    p.anyEndMask = p.anyEndMask or d.endMask
+                    Drift(
+                        d, params.driftFixed + params.driftWeight * (total - kept.pathLength()),
+                        raw.xs[cut], raw.ys[cut], raw.xs[raw.size - 1] - raw.xs[cut], raw.ys[raw.size - 1] - raw.ys[cut],
+                    )
+                }
+            }
         }
-        return spatial
+        return preps
+    }
+
+    /** Quick per-word checks for multi-stroke words, before the assignment search. */
+    private inner class Pruning(private val preps: List<Prep>) {
+        private var startUnion = 0
+        private var endUnion = 0
+        private var allowed = 0
+
+        init {
+            for (p in preps) {
+                startUnion = startUnion or p.startMask
+                endUnion = endUnion or p.anyEndMask
+                allowed = allowed or p.nearMask or (if (p.home == 0) LEFT_MASK else RIGHT_MASK)
+            }
+        }
+
+        fun admits(w: Int, e: Lexicon.Entry): Boolean {
+            if (e.keys.size < preps.size) return false
+            if ((startUnion and (1 shl firstAll[w].toInt())) == 0) return false
+            if ((endUnion and (1 shl lastAll[w].toInt())) == 0) return false
+            val mask = letterMask[w]
+            if ((mask and allowed.inv()) != 0) return false
+            for (p in preps) {
+                if ((p.startMask and mask) == 0 || (p.anyEndMask and mask) == 0) return false
+            }
+            return true
+        }
+    }
+
+    /** Spatial cost of a single-stroke word. */
+    private fun singleCost(e: Lexicon.Entry, p: Prep, geo: KeyGeometry): Float {
+        val n = e.keys.size
+        for (i in 0 until n) aSeq[i] = e.keys[i].toInt()
+        if (!lengthPlausible(aSeq, n, geo, p)) return INF
+        return chunkCost(p, aSeq, 0, n, geo, track = false)
     }
 
     /** Debug aid: spatial cost, prior and timing penalty of specific words for these strokes. */
     fun explain(strokesIn: List<Stroke>, geo: KeyGeometry, words: List<String>): List<String> {
         ensureTables()
-        val strokes = strokesIn.sortedBy { it.startTime }
-        val t0 = strokes[0].startTime
-        val preps = strokes.map { prepare(it, geo, t0) }
-        val sided = strokes.size >= 2
-        val chan = arrayOf(ArrayList<Prep>(), ArrayList<Prep>())
-        if (sided) for (p in preps) chan[KeyGeometry.SIDE[geo.nearestKey(p.x[0], p.y[0])]].add(p)
-        else chan[0].add(preps[0])
-        val userLen = FloatArray(2) { c -> chan[c].sumOf { it.length.toDouble() }.toFloat() }
+        val preps = prepareAll(strokesIn, geo)
         return words.map { w ->
             val e = lex.find(w) ?: return@map "$w: not in lexicon"
-            val sp = spatialCost(e, sided, chan, userLen, geo)
-            val tp = if (sided && chan[0].isNotEmpty() && chan[1].isNotEmpty() && sp < INF) timingPenalty(e, chan, geo) else 0f
-            "$w: spatial=%.2f prior=%.2f timing=%.2f userLen=%s".format(sp, e.prior, tp, userLen.joinToString()) +
-                if (tp > 0f) " times=" + lastLetterTimes.joinToString { it.toInt().toString() } else ""
+            if (preps.size == 1) return@map "$w: spatial=%.2f prior=%.2f".format(singleCost(e, preps[0], geo), e.prior)
+            val sp = assignCost(e, preps, geo, withTiming = false)
+            val all = assignCost(e, preps, geo, withTiming = true)
+            val strokesOf = if (all < INF) e.letters.indices.joinToString("") { bestAssign[it].toString() } else "-"
+            "$w: spatial=%.2f prior=%.2f with timing=%.2f strokes=%s times=%s".format(
+                sp, e.prior, all, strokesOf, lastLetterTimes.joinToString { it.toInt().toString() },
+            )
         }
     }
 
@@ -279,21 +321,8 @@ class GestureDecoder(private val lex: Lexicon) {
         return b
     }
 
-    private fun fillSequences(e: Lexicon.Entry, sided: Boolean) {
-        seqLen[0] = 0
-        seqLen[1] = 0
-        val keys = e.keys
-        for (i in keys.indices) {
-            val key = keys[i].toInt()
-            val c = if (sided) KeyGeometry.SIDE[key] else 0
-            seq[c][seqLen[c]] = key
-            seqPos[c][seqLen[c]] = i
-            seqLen[c]++
-        }
-    }
-
     /** Rejects templates whose length is wildly different from what the finger traveled. */
-    private fun lengthPlausible(s: IntArray, n: Int, geo: KeyGeometry, p: Prep, userLen: Float): Boolean {
+    private fun lengthPlausible(s: IntArray, n: Int, geo: KeyGeometry, p: Prep): Boolean {
         var len = 0f
         var prev = s[0]
         for (i in 1 until n) {
@@ -306,48 +335,253 @@ class GestureDecoder(private val lex: Lexicon) {
             }
         }
         if (p.isTap) return len == 0f
-        return len <= 1.7f * userLen + 2.0f && len >= 0.45f * userLen - 1.5f
+        return len <= 1.7f * p.length + 2.0f && len >= 0.45f * p.length - 1.5f
+    }
+
+    // ---- assigning a word's letters to strokes ----
+    private var aN = 0
+    private var aM = 0
+    private val aKeys = IntArray(Lexicon.MAX_LEN)
+    private val aStroke = IntArray(Lexicon.MAX_LEN)
+    private val bestAssign = IntArray(Lexicon.MAX_LEN)
+    private val sCount = IntArray(maxStrokes)
+    private val sLastKey = IntArray(maxStrokes)
+    private val sLb = FloatArray(maxStrokes)
+    private val aSeq = IntArray(Lexicon.MAX_LEN)
+    private val aPos = IntArray(Lexicon.MAX_LEN)
+    private var aPreps: List<Prep> = emptyList()
+    private var aGeo: KeyGeometry? = null
+    private var aTiming = false
+    private var aLeaves = 0
+    private var aBest = INF
+    private val memoKey = IntArray(MAX_ASSIGN * maxStrokes)
+    private val memoVal = FloatArray(MAX_ASSIGN * maxStrokes)
+    private var memoN = 0
+
+    /** Letter arrival times of the best assignment found by the last timing search (debugging). */
+    var lastLetterTimes: FloatArray = FloatArray(0)
+        private set
+
+    /**
+     * Cheapest way for the strokes to type [e]: spatial cost of every stroke, plus the cost of
+     * crossed letters and, with [withTiming], the penalty for letters reached out of order.
+     */
+    private fun assignCost(e: Lexicon.Entry, preps: List<Prep>, geo: KeyGeometry, withTiming: Boolean): Float {
+        aN = e.keys.size
+        aM = preps.size
+        for (i in 0 until aN) aKeys[i] = e.keys[i].toInt()
+        for (s in 0 until aM) sCount[s] = 0
+        aPreps = preps
+        aGeo = geo
+        aTiming = withTiming
+        aLeaves = 0
+        aBest = INF
+        memoN = 0
+        if (withTiming) lastLetterTimes = FloatArray(aN)
+        search(0, Float.NEGATIVE_INFINITY, 0)
+        return aBest
     }
 
     /**
-     * Best way to split a channel's letters across its strokes (in time order), each stroke
-     * taking at least one letter. Returns the summed spatial cost; with [track], also records
-     * each letter's arrival time in [letterTime] (indexed by sequence position).
+     * Depth-first over letters: tries each stroke that could type letter [k]. [tau] is a lower
+     * bound on when the previous letters were typed; [cross] counts crossed letters so far.
+     * Strokes on the letter's own half come first, so the uncrossed assignment is always tried.
      */
-    private fun channelCost(strokes: List<Prep>, s: IntArray, n: Int, geo: KeyGeometry, track: Boolean): Float {
-        val m = strokes.size
-        if (m == 1) return chunkCost(strokes[0], s, 0, n, geo, track)
-        val w = Lexicon.MAX_LEN + 1
-        // dpBest[st * w + e]: best cost covering letters [0, e) with strokes 0..st
-        for (st in 0 until m) for (e in 0..n) dpBest[st * w + e] = INF
-        for (e in 1..n - (m - 1)) dpBest[e] = chunkCost(strokes[0], s, 0, e, geo, false)
-        for (st in 1 until m) {
-            for (e in st + 1..n - (m - 1 - st)) {
-                var best = INF
-                var arg = -1
-                for (b in st until e) {
-                    val prev = dpBest[(st - 1) * w + b]
-                    if (prev >= INF) continue
-                    val c = chunkCost(strokes[st], s, b, e, geo, false)
-                    if (prev + c < best) {
-                        best = prev + c
-                        arg = b
+    private fun search(k: Int, tau: Float, cross: Int) {
+        if (aLeaves >= MAX_ASSIGN) return
+        if (k == aN) {
+            evaluate(cross)
+            return
+        }
+        val key = aKeys[k]
+        val side = KeyGeometry.SIDE[key]
+        val bit = 1 shl key
+        val slack = params.orderSlackMs
+        for (pass in 0..1) {
+            for (s in 0 until aM) {
+                val p = aPreps[s]
+                val crossed = p.home != side
+                if (crossed != (pass == 1)) continue
+                val near = (p.nearMask and bit) != 0
+                if (crossed && !near) continue
+                val lb: Float
+                if (sCount[s] == 0) {
+                    if ((p.startMask and bit) == 0) continue
+                    lb = p.t[0]
+                    if (lb < tau - slack) continue
+                } else if (sLastKey[s] == key) {
+                    // Same key again: typed by resting on it.
+                    if (p.endTime < tau - slack) continue
+                    lb = sLb[s]
+                } else {
+                    if (p.isTap) continue
+                    val prev = sLb[s]
+                    if (near) {
+                        if (p.nearLast[key] < max(prev, tau - slack)) continue
+                        lb = max(prev, p.nearFirst[key])
+                    } else {
+                        if (p.endTime < tau - slack) continue
+                        lb = prev
                     }
                 }
-                dpBest[st * w + e] = best
-                dpArg[st * w + e] = arg
+                val c0 = sCount[s]
+                val k0 = sLastKey[s]
+                val l0 = sLb[s]
+                aStroke[k] = s
+                sCount[s] = c0 + 1
+                sLastKey[s] = key
+                sLb[s] = lb
+                search(k + 1, max(tau, lb), if (crossed) cross + 1 else cross)
+                sCount[s] = c0
+                sLastKey[s] = k0
+                sLb[s] = l0
             }
         }
-        val total = dpBest[(m - 1) * w + n]
-        if (track && total < INF) {
-            var e = n
-            for (st in m - 1 downTo 0) {
-                val b = if (st == 0) 0 else dpArg[st * w + e]
-                chunkCost(strokes[st], s, b, e, geo, true)
-                e = b
+    }
+
+    private fun evaluate(cross: Int) {
+        for (s in 0 until aM) {
+            if (sCount[s] == 0) return
+            if ((aPreps[s].anyEndMask and (1 shl sLastKey[s])) == 0) return
+        }
+        aLeaves++
+        val geo = aGeo!!
+        var cost = params.crossWeight * cross
+        for (s in 0 until aM) {
+            if (cost >= aBest) return
+            var mask = 0
+            var len = 0
+            for (i in 0 until aN) if (aStroke[i] == s) {
+                mask = mask or (1 shl i)
+                aSeq[len] = aKeys[i]
+                aPos[len] = i
+                len++
+            }
+            val memo = (mask shl 3) or s
+            var c = -1f
+            for (j in 0 until memoN) if (memoKey[j] == memo) { c = memoVal[j]; break }
+            if (c < 0f || aTiming) {
+                val p = aPreps[s]
+                val last = 1 shl aSeq[len - 1]
+                c = INF
+                if ((p.endMask and last) != 0) c = strokeCost(p, len, geo, 0f, c)
+                for (d in p.drifts) {
+                    if ((d.prep.endMask and last) != 0 && driftsToNext(d, aPos[len - 1], geo)) {
+                        c = strokeCost(d.prep, len, geo, d.cost, c)
+                    }
+                }
+                if (memoN < memoKey.size) {
+                    memoKey[memoN] = memo
+                    memoVal[memoN] = c
+                    memoN++
+                }
+            }
+            cost += c
+        }
+        if (cost >= aBest) return
+        if (aTiming) {
+            for (i in 0 until aN - 1) {
+                if (aStroke[i] == aStroke[i + 1]) continue
+                val late = timesBuf[i] - timesBuf[i + 1] - params.timingTolMs
+                if (late > 0) cost += params.timingMax * (1f - exp(-late / params.timingScaleMs))
+            }
+            if (cost >= aBest) return
+            for (i in 0 until aN) lastLetterTimes[i] = timesBuf[i]
+        }
+        aBest = cost
+        for (i in 0 until aN) bestAssign[i] = aStroke[i]
+    }
+
+    private val timesBuf = FloatArray(Lexicon.MAX_LEN)
+
+    /**
+     * Cost of [p] tracing the [len] letters in aSeq, plus [extra]; returns the smaller of that
+     * and [best]. When timing, a cheaper result also records its letters' times.
+     */
+    private fun strokeCost(p: Prep, len: Int, geo: KeyGeometry, extra: Float, best: Float): Float {
+        if (!lengthPlausible(aSeq, len, geo, p)) return best
+        val c = chunkCost(p, aSeq, 0, len, geo, aTiming) + extra
+        if (c >= best) return best
+        if (aTiming) for (q in 0 until len) timesBuf[aPos[q]] = letterTime[q]
+        return c
+    }
+
+    /**
+     * A stroke may drift after its last letter (word position [last]) only toward the word's
+     * next letter, which another stroke types (it can't be this one: [last] is its last).
+     */
+    private fun driftsToNext(d: Drift, last: Int, geo: KeyGeometry): Boolean {
+        if (last + 1 >= aN) return false
+        val key = aKeys[last + 1]
+        val kx = geo.cx[key] - d.x
+        val ky = geo.cy[key] - d.y
+        val dot = kx * d.dx + ky * d.dy
+        val norms = sqrt((kx * kx + ky * ky) * (d.dx * d.dx + d.dy * d.dy))
+        return norms > 1e-6f && dot >= DRIFT_COS * norms
+    }
+
+    /**
+     * Where a stroke may stop being part of the word: rests (the finger stays within
+     * [DWELL_RADIUS] for [DWELL_MS]) followed by at least [DRIFT_MIN] keys of path. Returns
+     * the index of the last point of each such rest, at most [MAX_DRIFTS], latest last.
+     */
+    private fun driftCuts(s: Stroke): List<Int> {
+        val n = s.size
+        if (n < 3) return emptyList()
+        val tail = FloatArray(n)
+        for (i in n - 2 downTo 0) {
+            val dx = s.xs[i + 1] - s.xs[i]
+            val dy = s.ys[i + 1] - s.ys[i]
+            tail[i] = tail[i + 1] + sqrt(dx * dx + dy * dy)
+        }
+        val r2 = DWELL_RADIUS * DWELL_RADIUS
+        val cuts = ArrayList<Int>()
+        var i = 0
+        while (i < n && tail[i] >= DRIFT_MIN) {
+            var j = i
+            while (j + 1 < n) {
+                val dx = s.xs[j + 1] - s.xs[i]
+                val dy = s.ys[j + 1] - s.ys[i]
+                if (dx * dx + dy * dy > r2) break
+                j++
+            }
+            if (s.ts[j] - s.ts[i] >= DWELL_MS && tail[j] >= DRIFT_MIN) {
+                cuts.add(j)
+                i = j + 1
+            } else {
+                i++
             }
         }
-        return total
+        return if (cuts.size > MAX_DRIFTS) cuts.subList(cuts.size - MAX_DRIFTS, cuts.size) else cuts
+    }
+
+    /** Fills a multi-stroke prep's half and the keys its path passes. */
+    private fun prepareNear(p: Prep, geo: KeyGeometry) {
+        p.home = KeyGeometry.SIDE[geo.nearestKey(p.x[0], p.y[0])]
+        p.nearFirst.fill(Float.POSITIVE_INFINITY)
+        p.nearLast.fill(Float.NEGATIVE_INFINITY)
+        val r = params.crossRadius
+        var mask = 0
+        for (i in 0 until p.n) {
+            for (key in 0 until 26) {
+                if (geo.dist(key, p.x[i], p.y[i]) > r) continue
+                mask = mask or (1 shl key)
+                p.nearFirst[key] = min(p.nearFirst[key], p.t[i])
+                p.nearLast[key] = max(p.nearLast[key], p.t[i])
+            }
+        }
+        for (key in 0 until 26) {
+            val bit = 1 shl key
+            if ((p.startMask and bit) != 0) {
+                p.nearFirst[key] = min(p.nearFirst[key], p.t[0])
+                p.nearLast[key] = max(p.nearLast[key], p.t[0])
+            }
+            if ((p.endMask and bit) != 0) {
+                p.nearFirst[key] = min(p.nearFirst[key], p.t[p.n - 1])
+                p.nearLast[key] = max(p.nearLast[key], p.t[p.n - 1])
+            }
+        }
+        p.nearMask = mask or p.startMask or p.endMask
     }
 
     /** Spatial cost of one stroke tracing letters s[from until to]. */
@@ -526,31 +760,6 @@ class GestureDecoder(private val lex: Lexicon) {
         return total / (n + m)
     }
 
-    /** Last letter times computed by [timingPenalty] (debugging). */
-    var lastLetterTimes: FloatArray = FloatArray(0)
-        private set
-
-    /** Penalty for the thumbs reaching the word's letters out of order. */
-    private fun timingPenalty(e: Lexicon.Entry, chan: Array<ArrayList<Prep>>, geo: KeyGeometry): Float {
-        fillSequences(e, sided = true)
-        val times = FloatArray(e.keys.size)
-        lastLetterTimes = times
-        for (c in 0..1) {
-            if (seqLen[c] == 0) continue
-            val cost = channelCost(chan[c], seq[c], seqLen[c], geo, track = true)
-            if (cost >= INF) return 0f
-            for (q in 0 until seqLen[c]) times[seqPos[c][q]] = letterTime[q]
-        }
-        var pen = 0f
-        val keys = e.keys
-        for (i in 0 until keys.size - 1) {
-            if (KeyGeometry.SIDE[keys[i].toInt()] == KeyGeometry.SIDE[keys[i + 1].toInt()]) continue
-            val late = times[i] - times[i + 1] - params.timingTolMs
-            if (late > 0) pen += params.timingMax * (1f - exp(-late / params.timingScaleMs))
-        }
-        return pen
-    }
-
     private fun prepare(raw: Stroke, geo: KeyGeometry, t0: Long): Prep {
         val s = dropJitter(raw)
         val isTap = s.size < 2 || s.maxDisplacement() < params.tapThreshold
@@ -707,5 +916,24 @@ class GestureDecoder(private val lex: Lexicon) {
 
         /** cos(100 degrees): sharper turns count as corners. */
         const val CORNER_COS = -0.17f
+
+        /** A rest: the finger stays within this radius (keys) for this long (ms). */
+        const val DWELL_RADIUS = 0.15f
+        const val DWELL_MS = 60L
+
+        /** Path after the last rest (keys) needed to read it as a drift. */
+        const val DRIFT_MIN = 0.4f
+
+        /** A drift must head within about 45 degrees of the next letter. */
+        const val DRIFT_COS = 0.7f
+
+        /** Rests per stroke tried as drift cuts. */
+        const val MAX_DRIFTS = 1
+
+        /** Most letter-to-stroke assignments scored per word. */
+        const val MAX_ASSIGN = 48
+
+        private val LEFT_MASK: Int = (0 until 26).filter { KeyGeometry.SIDE[it] == 0 }.fold(0) { m, k -> m or (1 shl k) }
+        private val RIGHT_MASK: Int = LEFT_MASK.inv() and ((1 shl 26) - 1)
     }
 }

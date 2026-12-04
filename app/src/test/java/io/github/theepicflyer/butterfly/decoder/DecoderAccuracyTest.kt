@@ -185,6 +185,11 @@ class DecoderAccuracyTest {
                     "tol" -> dec.params.timingTolMs = f
                     "tmax" -> dec.params.timingMax = f
                     "tscale" -> dec.params.timingScaleMs = f
+                    "cr" -> dec.params.crossRadius = f
+                    "xw" -> dec.params.crossWeight = f
+                    "slack" -> dec.params.orderSlackMs = f
+                    "dw" -> dec.params.driftWeight = f
+                    "df" -> dec.params.driftFixed = f
                 }
             }
             val s2 = evaluate(dec, splitGeo, words, true, 23)
