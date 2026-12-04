@@ -22,6 +22,9 @@ ICONS = {
     "key_settings": ("settings", "wght600fill1"),
     "key_send": ("send", "wght600fill1"),
     "key_search": ("search", "wght700"),
+    # The suggestion bar's switch between the one-row and the full letters page.
+    "key_one_row": ("unfold_less", "wght600"),
+    "key_all_rows": ("unfold_more", "wght600"),
 }
 
 TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>

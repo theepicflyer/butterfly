@@ -7,24 +7,36 @@ package io.github.theepicflyer.butterfly.decoder
 class TapCorrector(private val lex: Lexicon) {
     /** Typical tap error, in key units. */
     var sigma = 0.45f
+
+    /**
+     * Typical tap error on the one-row layout ([KeyGeometry.rowY]). Tighter: there a tapped word
+     * that is a real word can still be replaced, and with 0.45 a precise "nut" became "but"
+     * (B is 3 letters from N). On simulated taps 0.3 also scored best.
+     */
+    var rowSigma = 0.3f
     var lmWeight = 1.0f
 
     class Result(val entry: Lexicon.Entry, val score: Float, val spatialCost: Float)
 
     /** Score of [entry] for these taps (same formula as [correct]). */
-    fun score(entry: Lexicon.Entry, xs: FloatArray, ys: FloatArray, geo: KeyGeometry): Float {
+    fun score(entry: Lexicon.Entry, xs: FloatArray, ysIn: FloatArray, geo: KeyGeometry): Float {
         if (entry.keys.size != xs.size) return Float.NEGATIVE_INFINITY
+        val ys = geo.onRow(ysIn)
         var c = 0f
         for (i in xs.indices) {
             val d = geo.dist(entry.keys[i].toInt(), xs[i], ys[i])
             c += d * d
         }
-        return -c / (2 * sigma * sigma) + lmWeight * entry.prior
+        val s = sigmaFor(geo)
+        return -c / (2 * s * s) + lmWeight * entry.prior
     }
 
-    fun correct(xs: FloatArray, ys: FloatArray, geo: KeyGeometry, limit: Int): List<Result> {
+    private fun sigmaFor(geo: KeyGeometry) = if (geo.rowY != null) rowSigma else sigma
+
+    fun correct(xs: FloatArray, ysIn: FloatArray, geo: KeyGeometry, limit: Int): List<Result> {
         val n = xs.size
         if (n == 0) return emptyList()
+        val ys = geo.onRow(ysIn) // on the one-row layout only left-right counts
         val d2 = FloatArray(n * 26)
         for (i in 0 until n) for (k in 0 until 26) {
             val d = geo.dist(k, xs[i], ys[i])
@@ -32,7 +44,8 @@ class TapCorrector(private val lex: Lexicon) {
         }
         // Allow roughly one key of error per letter plus one bigger slip.
         val bound = 0.55f * n + 1.6f
-        val inv = 1f / (2 * sigma * sigma)
+        val s = sigmaFor(geo)
+        val inv = 1f / (2 * s * s)
         val best = ArrayList<Result>()
         var worst = Float.NEGATIVE_INFINITY
         for (w in lex.withLetterCount(n)) {

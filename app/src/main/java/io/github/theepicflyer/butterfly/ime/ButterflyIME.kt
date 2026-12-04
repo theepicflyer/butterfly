@@ -209,8 +209,10 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         kv.numberRow = prefs.numberRow
         kv.emojiKey = prefs.emojiKey
         kv.stagger = prefs.splitStagger
+        kv.compact = prefs.oneRow
         kv.rebuild()
         strip?.recording = recording
+        strip?.compact = prefs.oneRow
     }
 
     override fun onSharedPreferenceChanged(sp: SharedPreferences?, key: String?) {
@@ -792,7 +794,8 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         val ep = emoji ?: return
         if (show) {
             kv.cancelSession()
-            ep.layoutParams = ep.layoutParams.apply { height = kv.height + st.height }
+            // Full size even when the letters are in one row: a one-row-high emoji grid is too small.
+            ep.layoutParams = ep.layoutParams.apply { height = kv.fullHeight(kv.width) + st.height }
             ep.open()
         }
         ep.visibility = if (show) View.VISIBLE else View.GONE
@@ -855,6 +858,12 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         updateSuggestions()
     }
 
+    /** Letters in one row, or back to all rows. Saved, so it stays that way. */
+    override fun onToggleCompact() {
+        keyboard?.haptics?.keyDown(SystemClock.uptimeMillis())
+        prefs.sp.edit().putBoolean(Prefs.ONE_ROW, !prefs.oneRow).apply() // applied in onSharedPreferenceChanged
+    }
+
     override fun onOpenSettings() {
         startActivity(Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
@@ -898,11 +907,14 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         if (letters.length < 2 || tapX.size != letters.length) return null
         val geo = tapGeometry ?: return null
         if (geo !== keyboard?.geometry) return null
-        val known = Core.lexicon.find(typed)
-        if (known != null && !known.blocked) return null
+        val known = Core.lexicon.find(typed)?.takeIf { !it.blocked }
+        // On one row a tap easily lands on the next letter, which can spell another real word,
+        // so a known word is replaced too, but only by a clearly better one.
+        val oneRow = geo.rowY != null
+        if (known != null && !oneRow) return null
         // Letters that spell a word exactly once apostrophes are added ("im" -> "I'm", "dont" -> "don't").
         var exact: Lexicon.Entry? = null
-        for (i in Core.lexicon.withLetterCount(letters.length)) {
+        if (known == null) for (i in Core.lexicon.withLetterCount(letters.length)) {
             val e = Core.lexicon[i]
             if (e.letters == letters && !e.blocked && (exact == null || e.prior > exact.prior)) exact = e
         }
@@ -910,8 +922,11 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
             val fixed = matchCase(e.display, typed)
             return if (fixed == typed) null else fixed
         }
-        val best = Core.corrector.correct(tapX.toFloatArray(), tapY.toFloatArray(), geo, 1).firstOrNull() ?: return null
+        val xs = tapX.toFloatArray()
+        val ys = tapY.toFloatArray()
+        val best = Core.corrector.correct(xs, ys, geo, 1).firstOrNull() ?: return null
         if (best.spatialCost > 0.5f * letters.length + 0.6f) return null
+        if (known != null && (best.entry === known || best.score - Core.corrector.score(known, xs, ys, geo) < ONE_ROW_MARGIN)) return null
         val fixed = matchCase(best.entry.display, typed)
         return if (fixed == typed) null else fixed
     }
@@ -991,5 +1006,15 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
 
         /** Longest word picked back up from the text. */
         private const val RESUME_MAX = 48
+
+        /**
+         * On one row, how much better (log-probability) a correction must score than the tapped
+         * word when that is a real word too. Measured on simulated taps with
+         * [io.github.theepicflyer.butterfly.decoder.TapCorrector.rowSigma] 0.3: sloppy taps of
+         * common words came out right 96.5% of the time (93.5% when real words are never
+         * replaced), and careful taps of rarer words survived 97% of the time (99%). Margin 1
+         * fixed no more and lost more rare words; 3 fixed fewer.
+         */
+        private const val ONE_ROW_MARGIN = 2f
     }
 }

@@ -378,6 +378,90 @@ class KeyboardViewTest {
         assertEquals(8, felt.count { it == "key" })
     }
 
+    private fun KeyboardView.remeasure(widthPx: Int) {
+        measure(View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
+        layout(0, 0, widthPx, measuredHeight)
+    }
+
+    @Test
+    fun oneRowHasEveryLetterInOneRowAtAboutHalfTheHeight() {
+        for (width in listOf(2076, 1080)) {
+            val kv = keyboard(width, Recorder())
+            val tall = kv.measuredHeight
+            kv.compact = true
+            kv.remeasure(width)
+            assertTrue(kv.isOneRow)
+            val letters = ('a'..'z').map { kv.keyFor(it.code)!! }
+            assertEquals(1, letters.map { it.cy }.distinct().size)
+            assertEquals(Layouts.ROW_FULL.replace(" ", ""), letters.sortedBy { it.cx }.joinToString("") { it.spec.label })
+            // Every letter is as wide as the others on its half.
+            for ((_, ks) in letters.groupBy { it.spec.half }) assertTrue(ks.map { it.right - it.left }.let { it.max() - it.min() < 1f })
+            // Split, each half has its own thumb's letters, as on the split layout.
+            if (width == 2076) for (k in letters) assertEquals(KeyGeometry.SIDE[k.code - 'a'.code], k.spec.half)
+            for (code in listOf(Codes.SHIFT, Codes.DELETE, Codes.ENTER, Codes.SYMBOLS, Codes.SPACE, ','.code, '.'.code)) {
+                assertTrue("key $code", kv.keyFor(code) != null)
+            }
+            assertTrue(kv.measuredHeight < tall * 0.65f)
+            assertEquals(tall, kv.fullHeight(width)) // for the emoji panel
+            assertTrue(kv.geometry!!.rowY != null)
+            // Symbols keep their usual size.
+            kv.page = Page.SYMBOLS
+            kv.remeasure(width)
+            assertEquals(tall, kv.measuredHeight)
+            assertTrue(!kv.isOneRow)
+        }
+    }
+
+    @Test
+    fun oneRowSwipeIsReadAlongTheRow() {
+        val rec = Recorder()
+        val kv = keyboard(1080, rec)
+        kv.compact = true
+        kv.remeasure(1080)
+        val touch = Touch(kv)
+        val c = { ch: Char -> kv.center(ch) }
+        val rowH = kv.keyFor('e'.code)!!.let { it.bottom - it.top }
+        // One finger, "hello", wandering up and down on the way.
+        touch.press(0, c('h').first, c('h').second, 1000)
+        touch.slide(0, c('e').first, c('e').second - rowH * 0.3f, 1010, 1200)
+        touch.slide(0, c('l').first, c('l').second + rowH * 0.3f, 1210, 1450)
+        touch.slide(0, c('o').first, c('o').second, 1460, 1560)
+        touch.release(0, 1570)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
+        assertEquals(1, rec.gestures.size)
+        val words = GestureDecoder(DecoderAccuracyTest.lex).decode(rec.gestures[0], rec.geometry!!, 3).map { it.entry.display }
+        assertEquals("hello", words.first())
+
+        // Sliding up or down on a letter stays a tap: only sliding along the row is a swipe.
+        touch.press(0, c('e').first, c('e').second, 3000)
+        touch.slide(0, c('e').first, c('e').second - rowH * 0.4f, 3010, 3100)
+        touch.release(0, 3110)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
+        assertEquals(1, rec.gestures.size)
+        assertEquals("e.", rec.taps.last())
+    }
+
+    @Test
+    fun oneRowSwipeIsFeltOncePerColumn() {
+        val kv = keyboard(1080, Recorder())
+        kv.compact = true
+        kv.remeasure(1080)
+        var keys = 0
+        kv.feelOut = object : SwipeFeel.Out {
+            override fun key(speed: Float, t: Long) { keys++ }
+            override fun corner(degrees: Float, t: Long) {}
+            override fun turn(t: Long) {}
+        }
+        val touch = Touch(kv)
+        val (qx, qy) = kv.center('q')
+        val (px, py) = kv.center('p')
+        touch.press(0, qx, qy, 1000)
+        touch.slide(0, px, py, 1000, 1800)
+        touch.release(0, 1800)
+        // 26 letters in 9 columns: one tick per column entered, not per letter.
+        assertEquals(8, keys)
+    }
+
     @Test
     fun swipeFeelReachesTheMotor() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
@@ -411,6 +495,56 @@ class KeyboardViewTest {
         h.swipeFeel = true
         h.strength = 0
         assertTrue(played { h.swipeKey(5f, 3000) }.isEmpty())
+    }
+
+    @Test
+    fun oneRowScreenshots() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val out = File("build/screenshots").apply { mkdirs() }
+        for ((name, width) in listOf("unfolded" to 2076, "folded" to 1080)) {
+            val strip = SuggestionStrip(ctx, object : SuggestionStrip.Listener {
+                override fun onSuggestionPicked(word: String) {}
+                override fun onSuggestionLongPress(word: String) {}
+                override fun onOpenSettings() {}
+            })
+            val kv = KeyboardView(ctx, Recorder())
+            kv.compact = true
+            strip.compact = true
+            val root = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                clipChildren = false
+                addView(strip)
+                addView(kv)
+            }
+            root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
+            root.layout(0, 0, width, root.measuredHeight)
+            strip.gap = kv.centerGap
+            strip.setSuggestions(listOf("there", "three", "these", "theme"))
+            val touch = Touch(kv)
+            val c = { ch: Char -> kv.center(ch) }
+            // "there": left thumb T -> E -> R -> E, right thumb resting on H (one finger folded).
+            touch.press(0, c('t').first, c('t').second, 1000)
+            if (width == 2076) touch.press(1, c('h').first, c('h').second, 1100) else touch.slide(0, c('h').first, c('h').second, 1010, 1100)
+            touch.slide(0, c('e').first, c('e').second - 10, 1150, 1260)
+            touch.slide(0, c('r').first, c('r').second + 12, 1270, 1330)
+            touch.slide(0, c('e').first + 10, c('e').second, 1340, 1400)
+            val bmp = Bitmap.createBitmap(width, root.measuredHeight, Bitmap.Config.ARGB_8888)
+            root.draw(Canvas(bmp))
+            File(out, "keyboard-$name-onerow.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            touch.release(0, 1500)
+            if (width == 2076) touch.release(1, 1500)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
+
+            // A tap preview on L with shift on, nothing suggested (gear and button side by side).
+            strip.setSuggestions(emptyList())
+            kv.shiftState = 1
+            touch.press(0, c('l').first, c('l').second, 2000)
+            val bmp2 = Bitmap.createBitmap(width, root.measuredHeight, Bitmap.Config.ARGB_8888)
+            root.draw(Canvas(bmp2))
+            File(out, "keyboard-$name-onerow-tap.png").outputStream().use { bmp2.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            touch.release(0, 2050)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
+        }
     }
 
     @Test

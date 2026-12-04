@@ -1,5 +1,6 @@
 package io.github.theepicflyer.butterfly.decoder
 
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -12,6 +13,21 @@ class KeyGeometry(val cx: FloatArray, val cy: FloatArray) {
     init {
         require(cx.size == 26 && cy.size == 26)
     }
+
+    /**
+     * The row's y when every letter is on one row (the one-row layout), else null. Then only
+     * x carries information: the decoders read touches as if they were on that row.
+     */
+    val rowY: Float? = cy[0].takeIf { y -> cy.all { abs(it - y) < 1e-3f } }
+
+    /** [ys] moved onto the row when the letters are on one row; otherwise [ys] itself. */
+    fun onRow(ys: FloatArray): FloatArray {
+        val r = rowY ?: return ys
+        return FloatArray(ys.size) { r }
+    }
+
+    /** [s] moved onto the row when the letters are on one row; otherwise [s] itself. */
+    fun onRow(s: Stroke): Stroke = if (rowY == null) s else Stroke(s.xs, onRow(s.ys), s.ts)
 
     fun dist(key: Int, x: Float, y: Float): Float {
         val dx = cx[key] - x
