@@ -53,17 +53,17 @@ Butterfly has no internet permission. It stores only the learned-words file and,
 ./gradlew :app:testDebugUnitTest --tests '*ReplayTest*' -Dreplay=/path/to/butterfly-swipes.jsonl -i
 ```
 
-Add `-Dgrid='sigma=0.3;lm=1.2|sigma=0.4'` to compare decoder settings.
+Add `-Dgrid='sigma=0.3;lm=1.2|sigma=0.4'` to compare decoder settings, or `-Dexplain='12:the,tge'` to see why a recorded swipe (line 12, from 0) scored those words as it did.
 
 ## How the decoder works
 
 Code: `app/src/main/java/io/github/theepicflyer/butterfly/decoder/`.
 
 1. Touches from the first finger down until every finger has been up for a short gap (90 ms by default) form one word. If no finger slid, they were taps.
-2. With two or more strokes, each stroke belongs to the thumb whose half it started on. A candidate word is split into its left-half letters and right-half letters; the left strokes must trace the left letters and the right strokes the right letters.
+2. With two or more strokes, every letter of a candidate word is typed by one of the strokes, and each stroke traces its letters in order. A stroke normally types the letters on the half it started on, but a thumb may cross to the other half for a letter its path passes over (small cost per crossed letter). The decoder tries the possible ways to share the letters between strokes and keeps the cheapest. A stroke that rests on a key and then drifts toward the next letter, which the other thumb types, may be read as ending at the rest.
 3. Each stroke is compared with the ideal path through its letters' key centers using dynamic time warping. Extra terms check the start and end keys and penalize sharp turns with no key nearby (e.g. retracing E→R→E in "there").
-4. That spatial score is combined with word frequency (80,000 English words from [wordfreq](https://github.com/rspeer/wordfreq), see `tools/build_dictionary.py`).
-5. The best 40 are re-ranked by timing: for each place where the word switches thumbs, the earlier letter should have been reached before the later one.
+4. That spatial score is combined with word frequency (about 59,000 English words from [wordfreq](https://github.com/rspeer/wordfreq); rare ones are kept only if a spelling dictionary knows them, so web-text junk like "gte" is left out; see `tools/build_dictionary.py`).
+5. The best 40 are re-ranked by timing: for each place where the word switches strokes, the earlier letter should have been reached before the later one.
 
 Accuracy on simulated noisy swipes (`DecoderAccuracyTest`):
 
@@ -72,6 +72,8 @@ Accuracy on simulated noisy swipes (`DecoderAccuracyTest`):
 | Two thumbs, split, common words | 93% | 99% |
 | Two thumbs, split, random words from the top 10k | 87% | 97% |
 | One finger, full layout, common words | 87% | 95% |
+
+On a real recording of 188 two-thumb swipes on the folded phone (intended words checked by hand), top-1 is 80%; before strokes could cross the middle it was 60%.
 
 Decoding takes about 3 ms per word on a desktop JVM.
 

@@ -4,7 +4,7 @@ Pure Kotlin, no Android dependencies, so it runs fast in JVM unit tests. Coordin
 
 ## Files
 
-- `GestureDecoder.kt`: swipe decoding. Two or more strokes means two thumbs: each stroke belongs to the half it started on, and a word's letters are split by `KeyGeometry.SIDE`. Each stroke is compared with the ideal path through its letters by DTW, plus endpoint and corner terms, combined with the frequency prior. The top `rerank` candidates are re-ranked by thumb timing ("from" vs "form"). Tunables are in `GestureDecoder.Params`.
+- `GestureDecoder.kt`: swipe decoding. Two or more strokes means two thumbs. For each word, a depth-first search assigns every letter to a stroke (`search`/`evaluate`): a stroke may take letters on its own half (`KeyGeometry.SIDE` of its start key), or letters on the other half that its path passes within `crossRadius` of (cost `crossWeight` each). Each stroke's first and last letters must be in its start/end masks; assignments whose letters are wildly out of time order (`orderSlackMs`) are skipped. Each stroke is compared with the ideal path through its letters by DTW, plus endpoint and corner terms, combined with the frequency prior. The top `rerank` candidates are re-ranked with thumb timing ("from" vs "form"), which can also pick a different assignment. Tunables are in `GestureDecoder.Params`.
 - `TapCorrector.kt`: corrections for tapped words, from tap positions.
 - `Lexicon.kt`: the dictionary (`assets/words_en.txt`, built by `tools/build_dictionary.py`), learned words, blocked words, completions.
 - `KeyGeometry.kt`: letter key centers and which half each letter is on.
@@ -14,4 +14,13 @@ Pure Kotlin, no Android dependencies, so it runs fast in JVM unit tests. Coordin
 - Measure before and after with `DecoderAccuracyTest` (simulated noisy swipes from `GestureSimulator`). The README accuracy table comes from it; update the table if the numbers move.
 - Grid search over `Params`: `./gradlew :app:testDebugUnitTest --tests '*DecoderAccuracyTest.tune' -Dtune=true -Dgrid='sigma=0.3;lm=1.2|sigma=0.4' -i`. The `tune`, breakdown, timing and retrace helpers are skipped unless `-Dtune=true`.
 - Real swipes: `ReplayTest` re-decodes a recording exported from the settings screen (`-Dreplay=/path/to/butterfly-swipes.jsonl`). Prefer real recordings over the simulator when they're available.
+- `ReplayTest -Dexplain='37:currency,chevy;90:chou'` prints each word's spatial cost, timing, and which stroke typed each letter, for recorded swipes by line number (or the `idx` field).
+- Replay labels are noisy: for `deleted`, "retyped" is just the next word written within 30 s, which may be unrelated (a failed "the" was labeled "around"). Look at the stroke paths and relabel before trusting a replay number.
 - Decoding should stay a few ms per word on a desktop JVM.
+
+## What real swipes showed (Dec 2026 recording, folded, 200 swipes)
+
+- The owner's thumbs cross the middle a lot in folded mode: one thumb swipes T→H while the other taps E ("the"), or the right thumb reaches over for T ("that", H→T). The old fixed-half model made those words impossible, so only all-left-letter junk ("gte", "tge", "gta") was left. Letting strokes take other-half letters they pass (and dropping junk from the dictionary) took the hand-relabeled replay from 60% to 80% top-1 with no loss on simulated swipes.
+- Timing is sloppy: a tap can land 40+ ms after the other thumb finished all its letters ("chou": C tapped after H-O-U). Keep the hard order check loose (`orderSlackMs` 400); the soft timing penalty does the ranking.
+- Drift: a thumb rests on its last letter, then slides 0.5-2.5 keys toward the next letter before lifting, because the other thumb typed it ("of", "box", "per"). `driftCuts` offers the stroke cut at its last rest. Without restrictions this stole real final letters ("seems" -> "seem", "they" -> "the"), so a cut costs `driftFixed` + `driftWeight` per dropped key and is only allowed when the tail heads toward the next letter and another stroke types it. Trying the last 3 rests instead of 1 cost 0.6% on the simulator and fixed nothing real.
+- Most remaining misses have letters missing from the strokes entirely (a thumb never reached the key), which no model can fix.

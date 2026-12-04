@@ -73,8 +73,8 @@ class EditingTest {
 
     private val text: String get() = edit.text.toString()
 
-    private fun swipe(word: String) {
-        val sim = GestureSimulator(geo, seed++).apply { posSd = 0.08; timeJitterMs = 5.0 }
+    private fun swipe(word: String, posSd: Double = 0.08) {
+        val sim = GestureSimulator(geo, seed++).apply { this.posSd = posSd; timeJitterMs = 5.0 }
         ime.onGesture(sim.twoThumbs(word), geo)
     }
 
@@ -178,7 +178,8 @@ class EditingTest {
         val strip = child<SuggestionStrip>()
         val gap = strip.gap!!
         assertEquals(keyboard.centerGap, gap)
-        swipe("hello")
+        // A sloppy swipe, so that enough real words fit it to fill every slot.
+        swipe("hello", posSd = 0.35)
         val shown = strip.shownSlots()
         assertEquals(4, shown.size)
         for ((_, from, to) in shown) assertTrue(to <= gap.first || from >= gap.second)
