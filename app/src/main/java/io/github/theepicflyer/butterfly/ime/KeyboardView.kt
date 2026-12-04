@@ -3,11 +3,9 @@ package io.github.theepicflyer.butterfly.ime
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
-import android.graphics.Shader
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -631,39 +629,19 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         popup?.let { drawPopup(canvas, it, m) }
     }
 
-    private val shadePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
     /**
-     * One-row letters sit on the keyboard's background, no key caps. Each letter group (q a z,
-     * w s x, ...) gets a faint wash of the accent color and a grey divider from the next, and
-     * thin rules above and below set the row apart from the suggestions and the keys.
+     * One-row letters sit on the keyboard's background, no key caps. Thin rules above and below
+     * each half's strip set the row apart from the suggestions and the keys.
      */
     private fun drawRowBackdrop(canvas: Canvas, m: KeyboardModel) {
         val gap = 3 * density
         linePaint.color = theme.divider
         linePaint.strokeWidth = density
-        for (col in m.columns) {
-            val top = col.top + gap
-            val bottom = col.bottom - gap
-            // Accent at the group's left edge, fading out to its right: groups read apart
-            // without boxing the letters in.
-            val clear = theme.accent and 0xFFFFFF
-            val tint = clear or (0x2A shl 24)
-            shadePaint.shader = LinearGradient(col.left, 0f, col.right, 0f, tint, clear, Shader.TileMode.CLAMP)
-            canvas.drawRect(col.left, top, col.right, bottom, shadePaint)
-        }
-        shadePaint.shader = null
         for (strip in m.strips) {
             canvas.drawLine(strip.left + gap, strip.top + gap, strip.right - gap, strip.top + gap, linePaint)
             canvas.drawLine(strip.left + gap, strip.bottom - gap, strip.right - gap, strip.bottom - gap, linePaint)
-        }
-        for (i in 1 until m.columns.size) {
-            val a = m.columns[i - 1]
-            val b = m.columns[i]
-            if (a.spec.half != b.spec.half) continue
-            val h = b.bottom - b.top
-            canvas.drawLine(b.left, b.top + h * 0.2f, b.left, b.bottom - h * 0.2f, linePaint)
         }
     }
 
@@ -683,7 +661,9 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         textPaint.textSize = minOf(m.keyH * 0.40f, slotW * if (upper) 0.75f else 0.85f)
         textPaint.typeface = keyFont
         textPaint.color = theme.text
-        canvas.drawText(label, k.cx, (top + bottom) / 2 - (textPaint.descent() + textPaint.ascent()) / 2, textPaint)
+        // Staggered a little by the letter's row on the full layout, so a group reads as a column.
+        val lift = (Layouts.qwertyRow(k.spec.label[0]) - 1) * (bottom - top) * ROW_STAGGER
+        canvas.drawText(label, k.cx, (top + bottom) / 2 + lift - (textPaint.descent() + textPaint.ascent()) / 2, textPaint)
     }
 
     /** A bubble with the character above each key being tapped. */
@@ -774,5 +754,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         const val SLIDE_START_DP = 24f
         const val CURSOR_STEP_DP = 16f
         const val DELETE_STEP_DP = 48f
+        /** One-row letters: how far a top- or bottom-row letter is moved off the middle, in strip heights. */
+        const val ROW_STAGGER = 0.09f
     }
 }

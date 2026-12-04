@@ -59,6 +59,13 @@ object Layouts {
     /** The one-row letter row is this much taller than a regular row. */
     const val ONE_ROW_HEIGHT = 1.25f
 
+    /** The row a letter has on the full layout: 0 for q-p, 1 for a-l, 2 for z-m. */
+    fun qwertyRow(c: Char): Int = when (c.lowercaseChar()) {
+        in "qwertyuiop" -> 0
+        in "asdfghjkl" -> 1
+        else -> 2
+    }
+
     private class RowBuilder(val half: Int, val y: Float) {
         val keys = ArrayList<KeySpec>()
         var x = 0f
