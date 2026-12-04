@@ -19,6 +19,7 @@ import kotlin.math.roundToInt
  * next to it on the left, the second next to it on the right. With nothing to show, a gear on the right opens settings. In password and
  * incognito fields an icon on the left says so, and while swipes are being recorded a red dot
  * does (each with a label when there are no suggestions). Tapping the red dot opens settings.
+ * Space for that icon is always kept free (mirrored on the right), so the slots never shift.
  */
 @SuppressLint("ViewConstructor")
 class SuggestionStrip(context: Context, private val listener: Listener) : View(context) {
@@ -76,12 +77,15 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
             else -> null
         }
 
-    /** Width kept free on the left for the privacy icon or recording dot. */
-    private fun iconW(): Float = if (indicator != null) height * 1.1f else 0f
+    /**
+     * Width kept free on the left for the privacy icon or recording dot, and on the right to keep
+     * the slots centered. Always reserved, so suggestions don't move when the icon comes and goes.
+     */
+    private fun iconW(): Float = height * 1.1f
 
     private fun layoutSlots() {
         val left = iconW()
-        val right = width.toFloat()
+        val right = width - iconW()
         val g = gap
         val bounds = ArrayList<Pair<Float, Float>>()
         val order: List<Int> // slot indices, best word first
