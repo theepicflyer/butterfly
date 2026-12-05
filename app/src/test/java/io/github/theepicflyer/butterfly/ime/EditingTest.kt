@@ -4,6 +4,7 @@ import android.app.Activity
 import android.os.Looper
 import android.text.InputType
 import android.view.View
+import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.widget.EditText
@@ -39,6 +40,7 @@ class EditingTest {
     private lateinit var ime: TestIME
     private lateinit var edit: EditText
     private lateinit var keyboard: KeyboardView
+    private lateinit var frame: View
     private lateinit var root: LinearLayout
     private lateinit var geo: KeyGeometry
     private var clock = 10_000L
@@ -58,9 +60,10 @@ class EditingTest {
         ime.ic = edit.onCreateInputConnection(info)
         info.inputType = edit.inputType
         ime.info = info
-        root = ime.onCreateInputView() as LinearLayout
-        root.measure(View.MeasureSpec.makeMeasureSpec(2076, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
-        root.layout(0, 0, 2076, root.measuredHeight)
+        frame = ime.onCreateInputView()
+        root = (frame as ViewGroup).getChildAt(0) as LinearLayout
+        frame.measure(View.MeasureSpec.makeMeasureSpec(2076, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
+        frame.layout(0, 0, 2076, frame.measuredHeight)
         keyboard = (0 until root.childCount).map { root.getChildAt(it) }.filterIsInstance<KeyboardView>().single()
         geo = keyboard.geometry!!
         val deadline = System.currentTimeMillis() + 30_000
@@ -424,8 +427,8 @@ class EditingTest {
     private fun toggleOneRow() {
         ime.onToggleCompact()
         shadowOf(Looper.getMainLooper()).idle()
-        root.measure(View.MeasureSpec.makeMeasureSpec(2076, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
-        root.layout(0, 0, 2076, root.measuredHeight)
+        frame.measure(View.MeasureSpec.makeMeasureSpec(2076, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
+        frame.layout(0, 0, 2076, frame.measuredHeight)
         geo = keyboard.geometry!!
     }
 
@@ -433,11 +436,16 @@ class EditingTest {
     fun oneRowButtonSwitchesLettersAndSwipingStillWorks() {
         val strip = child<SuggestionStrip>()
         val tall = keyboard.height
+        val window = frame.height
         toggleOneRow()
         assertTrue(Prefs(ime).oneRow)
         assertTrue(strip.compact)
         assertTrue(keyboard.isOneRow)
         assertTrue(keyboard.height < tall * 0.75)
+        // The window keeps its height, with the keyboard at its bottom.
+        assertEquals(window, frame.height)
+        assertEquals(window, root.bottom)
+        assertEquals(tall - keyboard.height, root.top)
         swipe("hello")
         swipe("world")
         assertEquals("Hello world", text)
@@ -449,6 +457,8 @@ class EditingTest {
         assertFalse(Prefs(ime).oneRow)
         assertFalse(keyboard.isOneRow)
         assertEquals(tall, keyboard.height)
+        assertEquals(window, frame.height)
+        assertEquals(0, root.top)
     }
 
     @Test

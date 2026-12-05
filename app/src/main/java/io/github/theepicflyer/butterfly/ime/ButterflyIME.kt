@@ -1,6 +1,7 @@
 package io.github.theepicflyer.butterfly.ime
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.res.Configuration
@@ -9,6 +10,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import android.text.InputType
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowInsets
@@ -17,6 +19,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.Toast
 import io.github.theepicflyer.butterfly.R
@@ -156,7 +159,24 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         root = layout
         applyPrefs()
         applyTheme()
-        return layout
+        return KeyboardFrame(this, kv, layout)
+    }
+
+    /**
+     * The insets start at the top of the keyboard, not of its window: with the letters in one
+     * row, or while switching, the window has empty space above it ([KeyboardFrame]). The app
+     * keeps that space, and touches there reach the app.
+     */
+    override fun onComputeInsets(outInsets: Insets) {
+        super.onComputeInsets(outInsets)
+        val content = root ?: return
+        if (isFullscreenMode || !content.isShown) return
+        val loc = IntArray(2)
+        content.getLocationInWindow(loc)
+        if (loc[1] > outInsets.contentTopInsets) {
+            outInsets.contentTopInsets = loc[1]
+            outInsets.visibleTopInsets = loc[1]
+        }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -1038,5 +1058,24 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
          * fixed no more and lost more rare words; 3 fixed fewer.
          */
         private const val ONE_ROW_MARGIN = 2f
+    }
+}
+
+/**
+ * The input view: [content] (strip, keys, emoji) at the bottom of a window that stays as tall as
+ * the letters with all their rows. The space above one-row letters is transparent and left out
+ * of the insets. Switching rows then animates without resizing the window: resizing it every
+ * frame stuttered on the phone.
+ */
+private class KeyboardFrame(context: Context, private val kv: KeyboardView, content: View) : FrameLayout(context) {
+    init {
+        clipChildren = false // key popups can reach above the strip
+        addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        val spare = if (kv.visibility == VISIBLE) kv.spareHeight() else 0
+        if (spare > 0) setMeasuredDimension(measuredWidth, resolveSize(measuredHeight + spare, heightMeasureSpec))
     }
 }

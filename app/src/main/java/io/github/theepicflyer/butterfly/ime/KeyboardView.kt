@@ -172,7 +172,22 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
      * stays a usable size when the letters are in one row.
      */
     fun fullHeight(width: Int): Int =
-        if (!compact && morphFrom == null) height else placeFor(width, Page.LETTERS, compact = false).height.roundToInt()
+        if (!compact && morphFrom == null) height else fullLetters(width).height.roundToInt()
+
+    /**
+     * How much shorter than the letters with all their rows the keys are now measured: the
+     * one-row letters, or a switch on its way. The window keeps that space above the keys, so
+     * switching doesn't resize it. 0 on other pages.
+     */
+    fun spareHeight(): Int {
+        if (page != Page.LETTERS || (!compact && morphFrom == null) || measuredWidth == 0) return 0
+        return (fullLetters(measuredWidth).height.roundToInt() - measuredHeight).coerceAtLeast(0)
+    }
+
+    private var fullCache: KeyboardModel? = null
+
+    private fun fullLetters(width: Int): KeyboardModel =
+        fullCache?.takeIf { it.width == width.toFloat() } ?: placeFor(width, Page.LETTERS, compact = false).also { fullCache = it }
 
     /** In split layouts, the empty middle between the halves (x from, x to); null otherwise. */
     val centerGap: Pair<Float, Float>?
@@ -192,6 +207,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
 
     fun rebuild() {
         model = null
+        fullCache = null
         requestLayout()
         invalidate()
     }
