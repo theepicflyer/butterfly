@@ -241,6 +241,25 @@ class EditingTest {
     }
 
     @Test
+    fun multiLineFieldWithSearchActionShowsSearch() {
+        // Google's search box: multi-line, but it asks for Search.
+        val info = EditorInfo().apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+        }
+        ime.onStartInputView(info, false)
+        assertEquals(io.github.theepicflyer.butterfly.R.drawable.key_search, keyboard.enterIcon)
+
+        // A plain multi-line field (EditText adds NO_ENTER_ACTION) keeps the new line.
+        info.imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_ENTER_ACTION
+        ime.onStartInputView(info, false)
+        assertEquals(io.github.theepicflyer.butterfly.R.drawable.key_enter, keyboard.enterIcon)
+        info.imeOptions = EditorInfo.IME_ACTION_UNSPECIFIED
+        ime.onStartInputView(info, false)
+        assertEquals(io.github.theepicflyer.butterfly.R.drawable.key_enter, keyboard.enterIcon)
+    }
+
+    @Test
     fun passwordAndIncognitoFieldsLookDifferent() {
         val strip = child<SuggestionStrip>()
         assertEquals(Privacy.NONE, strip.privacy)

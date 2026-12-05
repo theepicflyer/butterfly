@@ -308,11 +308,17 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
             (info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0 -> Privacy.INCOGNITO
             else -> Privacy.NONE
         }
-        enterAction = if ((info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0) {
+        // A multi-line field can still ask for an action (Google's search box is multi-line
+        // with Search); it then wins over a new line. Plain multi-line EditTexts set
+        // IME_FLAG_NO_ENTER_ACTION, so they keep the new line.
+        val action = if ((info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0) {
             EditorInfo.IME_ACTION_NONE
         } else {
             info.imeOptions and EditorInfo.IME_MASK_ACTION
         }
+        val explicit = action != EditorInfo.IME_ACTION_NONE && action != EditorInfo.IME_ACTION_UNSPECIFIED
+        enterAction = action
+        if (explicit) multiLine = false
     }
 
     private fun enterIcon(): Int = if (multiLine) R.drawable.key_enter else when (enterAction) {
