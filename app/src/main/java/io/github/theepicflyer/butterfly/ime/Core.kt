@@ -8,6 +8,7 @@ import android.util.Log
 import io.github.theepicflyer.butterfly.decoder.GestureDecoder
 import io.github.theepicflyer.butterfly.decoder.KeyGeometry
 import io.github.theepicflyer.butterfly.decoder.Lexicon
+import io.github.theepicflyer.butterfly.decoder.NextWords
 import io.github.theepicflyer.butterfly.decoder.TapCorrector
 import java.io.File
 import java.util.concurrent.Executors
@@ -33,6 +34,8 @@ class Prefs(context: Context) {
     val blockOffensive: Boolean get() = sp.getBoolean(BLOCK_OFFENSIVE, true)
     val learn: Boolean get() = sp.getBoolean(LEARN, true)
     val autoCaps: Boolean get() = sp.getBoolean(AUTO_CAPS, true)
+    /** Suggest the next word after a word is finished. */
+    val nextWords: Boolean get() = sp.getBoolean(NEXT_WORDS, true)
     val doubleSpacePeriod: Boolean get() = sp.getBoolean(DOUBLE_SPACE, true)
     val keyPreview: Boolean get() = sp.getBoolean(KEY_PREVIEW, true)
     val symbolHints: Boolean get() = sp.getBoolean(SYMBOL_HINTS, true)
@@ -68,6 +71,7 @@ class Prefs(context: Context) {
         const val BLOCK_OFFENSIVE = "block_offensive"
         const val LEARN = "learn"
         const val AUTO_CAPS = "auto_caps"
+        const val NEXT_WORDS = "next_words"
         const val DOUBLE_SPACE = "double_space_period"
         const val KEY_PREVIEW = "key_preview"
         const val SYMBOL_HINTS = "symbol_hints"
@@ -91,6 +95,7 @@ class Prefs(context: Context) {
 object Core {
     private const val TAG = "Butterfly"
     private const val USER_FILE = "user_words.tsv"
+    private const val PAIRS_FILE = "user_pairs.tsv"
 
     /** Prior for a word the user taught the keyboard (about zipf 3.2, a fairly common word). */
     private const val NEW_WORD_PRIOR = 3.2f * Lexicon.LN10
@@ -98,6 +103,7 @@ object Core {
     val lexicon = Lexicon()
     val decoder = GestureDecoder(lexicon)
     val corrector = TapCorrector(lexicon)
+    val nextWords = NextWords(lexicon)
 
     @Volatile
     var ready = false
@@ -108,6 +114,7 @@ object Core {
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private var userFile: File? = null
+    private var pairsFile: File? = null
 
     /** Unknown typed words seen once; learned on the second use. Key: lowercase. */
     private val pending = HashMap<String, Pair<String, Int>>()
@@ -129,6 +136,8 @@ object Core {
         val app = context.applicationContext
         val file = File(app.filesDir, USER_FILE)
         userFile = file
+        val pairs = File(app.filesDir, PAIRS_FILE)
+        pairsFile = pairs
         blockOffensive = Prefs(app).blockOffensive
         io.execute {
             val t = System.currentTimeMillis()
@@ -136,6 +145,8 @@ object Core {
             for ((lower, display) in DISPLAY_FIXES) lexicon.find(lower)?.display = display
             readUserFile(file)
             applyBlocking()
+            app.assets.open("bigrams_en.txt").reader().use { nextWords.loadBase(it) }
+            readPairsFile(pairs)
             decoder.decode(emptyList(), DUMMY_GEOMETRY) // builds pruning tables
             Log.i(TAG, "dictionary: ${lexicon.size} words in ${System.currentTimeMillis() - t} ms")
             main.post {
@@ -194,6 +205,11 @@ object Core {
         dirty = true
     }
 
+    /** Records that [next] was typed right after [prev] in the same sentence. */
+    fun learnPair(prev: String, next: String) {
+        if (ready && nextWords.learn(prev.trim('\'', '’'), next.trim('\'', '’'))) dirty = true
+    }
+
     /** Hides a word from suggestions and swipe results. */
     fun block(word: String) {
         val e = lexicon.find(word) ?: return
@@ -206,6 +222,7 @@ object Core {
     /** Forgets everything learned (usage counts, new words, removed words). */
     fun forgetLearned(context: Context) {
         val file = userFile ?: File(context.applicationContext.filesDir, USER_FILE)
+        val pairs = pairsFile ?: File(context.applicationContext.filesDir, PAIRS_FILE)
         pending.clear()
         capVotes.clear()
         if (ready) {
@@ -221,9 +238,13 @@ object Core {
                 }
             }
             applyBlocking()
+            nextWords.forgetLearned()
         }
         dirty = false
-        io.execute { file.delete() }
+        io.execute {
+            file.delete()
+            pairs.delete()
+        }
     }
 
     fun saveIfDirty() {
@@ -247,16 +268,37 @@ object Core {
             sb.append(e.display).append('\t').append(e.userCount).append('\t').append(flags).append('\n')
         }
         for ((_, p) in pending) sb.append(p.first).append('\t').append(p.second).append("\tP\n")
+        val pairs = StringBuilder()
+        for ((a, b, n) in nextWords.learnedPairs()) pairs.append(a).append('\t').append(b).append('\t').append(n).append('\n')
         dirty = false
         val text = sb.toString()
+        val pairsText = pairs.toString()
+        val pairsTarget = pairsFile
         io.execute {
-            try {
-                val tmp = File(file.path + ".tmp")
-                tmp.writeText(text)
-                tmp.renameTo(file)
-            } catch (e: Exception) {
-                Log.w(TAG, "could not save user words", e)
+            write(file, text)
+            if (pairsTarget != null) write(pairsTarget, pairsText)
+        }
+    }
+
+    private fun write(file: File, text: String) {
+        try {
+            val tmp = File(file.path + ".tmp")
+            tmp.writeText(text)
+            tmp.renameTo(file)
+        } catch (e: Exception) {
+            Log.w(TAG, "could not save ${file.name}", e)
+        }
+    }
+
+    private fun readPairsFile(file: File) {
+        if (!file.exists()) return
+        try {
+            file.forEachLine { line ->
+                val parts = line.split('\t')
+                if (parts.size == 3) nextWords.restore(parts[0], parts[1], parts[2].toIntOrNull() ?: 0)
             }
+        } catch (e: Exception) {
+            Log.w(TAG, "could not read learned pairs", e)
         }
     }
 

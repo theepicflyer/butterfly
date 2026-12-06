@@ -5,8 +5,10 @@ import android.os.Looper
 import android.text.InputType
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.CorrectionInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputConnectionWrapper
 import android.widget.EditText
 import android.widget.LinearLayout
 import io.github.theepicflyer.butterfly.decoder.GestureSimulator
@@ -198,13 +200,120 @@ class EditingTest {
         val alternatives = strip.shownSlots().map { it.first }
         assertTrue(alternatives.isNotEmpty())
         assertFalse("Hello" in alternatives)
-        // Picking one swaps it in, and the swiped word becomes an alternative.
+        // Picking one swaps it in; the bar then shows words that could come next.
         val other = alternatives.first()
         ime.onSuggestionPicked(other)
         assertEquals(other, text)
         val after = strip.shownSlots().map { it.first }
-        assertTrue("Hello" in after)
-        assertFalse(other in after)
+        val next = Core.nextWords.predict(other, 5).map { it.display }
+        assertTrue(after.all { it in next })
+        assertFalse("Hello" in after)
+        // Picking one of those settles the swapped word and adds the next with a space.
+        ime.onSuggestionPicked("there")
+        assertEquals("$other there", text)
+        swipe("you")
+        assertEquals("$other there you", text)
+    }
+
+    @Test
+    fun pickedWordsAreFollowedByNextWords() {
+        val strip = child<SuggestionStrip>()
+        tap("thank")
+        ime.onSuggestionPicked("Thank")
+        assertEquals("Thank", text)
+        assertTrue("you" in strip.shownSlots().map { it.first })
+        ime.onSuggestionPicked("you")
+        assertEquals("Thank you", text)
+        assertTrue(strip.shownSlots().isNotEmpty()) // and again after that one
+        tap("so")
+        assertEquals("Thank you so", text)
+    }
+
+    @Test
+    fun nextWordsAfterASpaceButNotAfterASentence() {
+        val strip = child<SuggestionStrip>()
+        swipe("going")
+        ime.onKey(Codes.SPACE)
+        assertTrue("to" in strip.shownSlots().map { it.first })
+        ime.onSuggestionPicked("to")
+        assertEquals("Going to", text)
+        key('.')
+        assertEquals("Going to.", text)
+        assertTrue(strip.shownSlots().isEmpty())
+        ime.onKey(Codes.SPACE)
+        assertTrue(strip.shownSlots().isEmpty())
+    }
+
+    @Test
+    fun typedPairsAreSuggestedNext() {
+        val strip = child<SuggestionStrip>()
+        tap("purple")
+        ime.onKey(Codes.SPACE)
+        tap("circle")
+        ime.onKey(Codes.SPACE)
+        tap("purple")
+        ime.onKey(Codes.SPACE)
+        assertTrue("circle" in strip.shownSlots().map { it.first })
+    }
+
+    @Test
+    fun noNextWordsInAddressFieldsOrWhenTurnedOff() {
+        val strip = child<SuggestionStrip>()
+        val sp = ime.getSharedPreferences(Prefs.NAME, 0)
+        setField("thank ")
+        assertTrue(strip.shownSlots().isNotEmpty())
+        sp.edit().putBoolean(Prefs.NEXT_WORDS, false).commit()
+        shadowOf(Looper.getMainLooper()).idle()
+        setField("thank ")
+        assertTrue(strip.shownSlots().isEmpty())
+        sp.edit().putBoolean(Prefs.NEXT_WORDS, true).commit()
+        shadowOf(Looper.getMainLooper()).idle()
+        ime.info!!.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        setField("thank ")
+        assertTrue(strip.shownSlots().isEmpty())
+    }
+
+    @Test
+    fun heldSymbolsAfterASwipeKeepTheSpace() {
+        swipe("hello")
+        ime.onText("5") // held T
+        assertEquals("Hello 5", text)
+        swipe("world")
+        ime.onText("!") // held N: ends the word, no space
+        assertEquals("Hello 5 world!", text)
+        swipe("see")
+        ime.onText("(")
+        assertEquals("Hello 5 world! See (", text)
+        setField("")
+        swipe("well")
+        key('-') // from the symbols page; joins words
+        swipe("known")
+        assertEquals("Well-known", text)
+        // After a picked word too.
+        tap("wor")
+        ime.onSuggestionPicked("world")
+        ime.onText("2")
+        assertEquals("Well-known world 2", text)
+    }
+
+    @Test
+    fun autocorrectionFlashesTheWord() {
+        val flashes = ArrayList<CorrectionInfo>()
+        ime.ic = object : InputConnectionWrapper(ime.ic, true) {
+            override fun commitCorrection(info: CorrectionInfo): Boolean {
+                flashes.add(info)
+                return super.commitCorrection(info)
+            }
+        }
+        tap("so")
+        ime.onKey(Codes.SPACE)
+        tap("helko") // 'k' typed where 'l' was meant
+        ime.onKey(Codes.SPACE)
+        assertEquals("So hello ", text)
+        assertEquals(1, flashes.size)
+        assertEquals(3, flashes[0].offset)
+        assertEquals("helko", flashes[0].oldText)
+        assertEquals("hello", flashes[0].newText)
     }
 
     @Test
