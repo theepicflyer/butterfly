@@ -15,6 +15,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.view.inputmethod.CorrectionInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
@@ -62,6 +63,9 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
     private val tapY = ArrayList<Float>()
     private var tapGeometry: KeyGeometry? = null
     private var fromGesture = false
+
+    /** The swiped word was swapped for one of its alternatives: the strip shows next words now. */
+    private var swipePicked = false
 
     /** A space was inserted before the current swiped word (removed again if the word is deleted). */
     private var autoSpaced = false
@@ -370,7 +374,10 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
             phantomSpace = false
             undoAutocorrect = null
         }
-        if (composing.isEmpty()) updateAutoCaps()
+        if (composing.isEmpty()) {
+            updateAutoCaps()
+            if (!ours) updateSuggestions() // next words for where the cursor is now
+        }
     }
 
     // ---- keyboard callbacks ----
@@ -534,12 +541,8 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         val spaced = !before.isNullOrEmpty() && needsSpaceAfter(before[before.length - 1])
         if (spaced) ic.commitText(" ", 1)
         updateAutoCaps()
-        val caseMode = when {
-            shift == SHIFT_LOCKED -> CASE_ALL
-            shift == SHIFT_ON || autoCaps -> CASE_FIRST
-            else -> CASE_NONE
-        }
-        candidates = results.map { applyCase(it.entry.display, caseMode) }.distinct()
+        val mode = caseMode()
+        candidates = results.map { applyCase(it.entry.display, mode) }.distinct()
         if (recording) SwipeLog.gesture(strokes, geometry, keyboard?.isSplit == true, candidates)
         // Every swipe on the collection screen is the next word of its phrase, right or wrong.
         collected = collectPhrase != null && label != null
@@ -552,6 +555,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         composing.append(candidates[0])
         tapX.clear(); tapY.clear()
         fromGesture = true
+        swipePicked = false
         autoSpaced = spaced
         userCapitalized = false
         ic.setComposingText(composing, 1)
@@ -610,6 +614,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         }
         lastShiftTime = now
         updateKeyboardState()
+        if (composing.isEmpty() || swipePicked) updateSuggestions() // next words follow the shift
     }
 
     private fun onDelete(ic: InputConnection, undo: Pair<String, String>?) {
@@ -742,14 +747,21 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         }
         ic.beginBatchEdit()
         val punctuation = ch in ".,!?;:)"
+        // A swiped or picked word is still owed its space before a digit or symbol ("hello 5"),
+        // but not before punctuation that ends the word ("hello!").
+        val owed = (if (composing.isNotEmpty()) fromGesture else phantomSpace) && !attachesToWord(code)
         if (composing.isNotEmpty()) commitWord(ic, autocorrect = punctuation)
         phantomSpace = false
+        if (owed) ic.commitText(" ", 1)
         ic.commitText(ch, 1)
         ic.endBatchEdit()
         if (shift == SHIFT_ON) shift = SHIFT_OFF
         updateAutoCaps()
         updateSuggestions()
     }
+
+    /** Characters typed straight after a word, with no space: closing punctuation and joiners. */
+    private fun attachesToWord(code: Int) = Character.charCount(code) == 1 && code.toChar() in ATTACHED
 
     /** A character chosen from a long-press popup. */
     override fun onText(text: String) {
@@ -873,23 +885,50 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         val ic = currentInputConnection ?: return
         markEdit()
         undoAutocorrect = null
-        if (composing.isEmpty()) return
-        if (fromGesture) {
+        if (composing.isEmpty() || swipePicked) {
+            pickNextWord(ic, word)
+        } else if (fromGesture) {
             if (recording) SwipeLog.picked(word)
             composing.setLength(0)
             composing.append(word)
             ic.setComposingText(composing, 1)
+            swipePicked = true
             if (learnAllowed && prefs.learn) Core.learn(word, typed = false, userCapitalized = false)
             updateSuggestions()
         } else {
             ic.commitText(word, 1)
             if (recording) SwipeLog.typed(word)
-            if (learnAllowed && prefs.learn) Core.learn(word, typed = word == composing.toString(), userCapitalized)
+            if (learnAllowed && prefs.learn) {
+                Core.learn(word, typed = word == composing.toString(), userCapitalized)
+                learnPair(ic, word)
+            }
             resetWord()
             phantomSpace = true
             updateAutoCaps()
             updateSuggestions()
         }
+    }
+
+    /** A next-word suggestion was picked: it goes after the word before it, with a space between. */
+    private fun pickNextWord(ic: InputConnection, word: String) {
+        ic.beginBatchEdit()
+        if (composing.isNotEmpty()) {
+            commitWord(ic, autocorrect = false) // the swiped word, as picked
+            ic.commitText(" ", 1)
+        } else if (phantomSpace) {
+            ic.commitText(" ", 1)
+        }
+        ic.commitText(word, 1)
+        ic.endBatchEdit()
+        if (recording) SwipeLog.typed(word)
+        if (learnAllowed && prefs.learn) {
+            Core.learn(word, typed = false, userCapitalized = false)
+            learnPair(ic, word)
+        }
+        phantomSpace = true
+        if (shift == SHIFT_ON) shift = SHIFT_OFF
+        updateAutoCaps()
+        updateSuggestions()
     }
 
     override fun onSuggestionLongPress(word: String) {
@@ -912,8 +951,12 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
 
     private fun updateSuggestions() {
         val st = strip ?: return
-        if (!suggestionsAllowed || composing.isEmpty() || !Core.ready) {
+        if (!suggestionsAllowed || !Core.ready) {
             st.setSuggestions(emptyList())
+            return
+        }
+        if (composing.isEmpty() || swipePicked) {
+            st.setSuggestions(nextWords(), boldBest = false)
             return
         }
         if (fromGesture) {
@@ -938,6 +981,51 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
             for (e in Core.lexicon.completions(letters, 4)) out.add(matchCase(e.display, typed))
         }
         st.setSuggestions(out.toList())
+    }
+
+    /**
+     * Words likely to follow the word just finished: the picked swiped word, or the word before
+     * the cursor when a space follows it (or is owed). None at the start of a sentence, in the
+     * middle of a word, or in fields that want no corrections (addresses, codes).
+     */
+    private fun nextWords(): List<String> {
+        if (!autocorrectAllowed || collecting || !prefs.nextWords) return emptyList()
+        val prev = if (composing.isNotEmpty()) {
+            composing.toString()
+        } else {
+            val ic = currentInputConnection ?: return emptyList()
+            if (!ic.getSelectedText(0).isNullOrEmpty()) return emptyList()
+            if (ic.getTextAfterCursor(1, 0)?.firstOrNull()?.let(::isWordChar) == true) return emptyList()
+            previousWord(ic, skip = 0, spaced = !phantomSpace) ?: return emptyList()
+        }
+        val mode = caseMode()
+        return Core.nextWords.predict(prev, NEXT_WORDS).map { applyCase(it.display, mode) }.distinct()
+    }
+
+    /**
+     * The word that ends [skip] characters before the cursor, followed by one space when
+     * [spaced]; null if anything else is there (punctuation, a line break, nothing).
+     */
+    private fun previousWord(ic: InputConnection, skip: Int, spaced: Boolean): String? {
+        val want = skip + (if (spaced) 1 else 0) + RESUME_MAX + 1
+        val before = ic.getTextBeforeCursor(want, 0) ?: return null
+        var end = before.length - skip
+        if (spaced) {
+            if (end < 1 || before[end - 1] != ' ') return null
+            end--
+        }
+        if (end <= 0) return null
+        var start = end
+        while (start > 0 && isWordChar(before[start - 1])) start--
+        if (start == 0 && before.length == want) return null // may be longer than what was read
+        while (start < end && !before[start].isLetter()) start++ // an opening quote
+        val word = before.substring(start, end)
+        return word.takeIf { it.isNotEmpty() && Lexicon.lettersOf(it) != null }
+    }
+
+    /** Learns that [word], just committed, followed the word before it. */
+    private fun learnPair(ic: InputConnection, word: String) {
+        previousWord(ic, skip = word.length, spaced = true)?.let { Core.learnPair(it, word) }
     }
 
     /** A better word for what was tapped, or null to keep it as typed. */
@@ -980,12 +1068,33 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         val typed = composing.toString()
         val word = (if (autocorrect && !fromGesture) autocorrection(typed) else null) ?: typed
         ic.commitText(word, 1)
+        if (word != typed) flashCorrection(ic, typed, word)
         if (recording && !fromGesture) SwipeLog.typed(word)
         if (learnAllowed && prefs.learn && resumed?.startsWith(word) != true) {
             Core.learn(word, typed = !fromGesture && word == typed, userCapitalized = userCapitalized && word == typed)
+            learnPair(ic, word)
         }
         resetWord()
         return word
+    }
+
+    /**
+     * Tells the editor that [word], just committed, replaced [typed]. EditText then flashes it
+     * with its highlight color, fading out (as with Gboard). Other editors may show nothing.
+     */
+    private fun flashCorrection(ic: InputConnection, typed: String, word: String) {
+        val end = cursorOffset(ic)
+        if (end >= word.length) ic.commitCorrection(CorrectionInfo(end - word.length, typed, word))
+    }
+
+    /** Where the cursor is in the field, or -1 if the editor doesn't say. */
+    private fun cursorOffset(ic: InputConnection): Int {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val st = ic.getSurroundingText(0, 0, 0) ?: return -1
+            return if (st.offset >= 0) st.offset + st.selectionEnd else -1
+        }
+        val et = ic.getExtractedText(ExtractedTextRequest(), 0) ?: return -1
+        return if (et.selectionEnd >= 0) et.startOffset + et.selectionEnd else -1
     }
 
     /** Swipes are recorded only when the user turned it on, and never in private fields. */
@@ -997,6 +1106,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         tapY.clear()
         tapGeometry = null
         fromGesture = false
+        swipePicked = false
         autoSpaced = false
         candidates = emptyList()
         userCapitalized = false
@@ -1021,6 +1131,12 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
     private fun updateKeyboardState() {
         keyboard?.shiftState = shift
         keyboard?.autoCaps = autoCaps
+    }
+
+    private fun caseMode(): Int = when {
+        shift == SHIFT_LOCKED -> CASE_ALL
+        shift == SHIFT_ON || autoCaps -> CASE_FIRST
+        else -> CASE_NONE
     }
 
     private fun needsSpaceAfter(c: Char): Boolean = !c.isWhitespace() && c !in "([{\"'“‘/@#-_—"
@@ -1048,6 +1164,12 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
 
         /** Longest word picked back up from the text. */
         private const val RESUME_MAX = 48
+
+        /** Next-word suggestions shown (the strip has up to five slots). */
+        private const val NEXT_WORDS = 5
+
+        /** Typed right after a word without the space it would otherwise get. */
+        private const val ATTACHED = ".,!?;:)]}>%'\"’”…-–—_/\\"
 
         /**
          * On one row, how much better (log-probability) a correction must score than the tapped

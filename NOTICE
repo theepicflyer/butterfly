@@ -23,3 +23,8 @@ This app bundles files that come from other projects, under their own licenses:
 - app/src/main/assets/emoji.txt: emoji list derived from Unicode's
   emoji-test.txt (https://unicode.org/Public/emoji/), licensed under the
   Unicode License v3 (https://www.unicode.org/license.txt).
+
+- app/src/main/assets/bigrams_en.txt: next-word pairs derived from the
+  bigram and unigram counts in wordsegment (https://github.com/grantjenks/python-wordsegment)
+  by Grant Jenks, licensed under the Apache License 2.0. The counts are Peter
+  Norvig's, from the Google Web Trillion Word Corpus.

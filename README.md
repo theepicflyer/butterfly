@@ -27,12 +27,13 @@ A release is published automatically when a change that bumps `versionName` in `
 - The order in which the thumbs reach their letters decides how the two halves interleave. "from" and "form" use the same keys per thumb; only the timing differs, and the keyboard tells them apart.
 - The word ends when both thumbs are off the screen. A space is added automatically.
 - A thumb can rest on a key while the other works, which also types a repeated letter ("people": the left thumb holds E).
-- Taps still work for typing letter by letter, with autocorrect. Backspace right after an autocorrection undoes it.
+- Taps still work for typing letter by letter, with autocorrect. A corrected word flashes briefly, as in Gboard (the app's text box draws this, so some apps may not). Backspace right after an autocorrection undoes it.
 - Backspace right after a swipe deletes the whole word.
 - You can feel a swipe as it moves: a soft tick for each key your thumb passes (quicker when you move faster), a firmer tick where the path bends and a click where it turns back. Turn off "Feel the swipe" in settings to stop it.
 - To fix a word, put the cursor at its end or backspace into it: it becomes the word being typed again, with suggestions, and letters you add join it, so autocorrect looks at the whole word. A word you only backspace onto is left as it is.
 - After a swipe, the suggestion bar shows the other likely words (not the one already typed); tap one to swap it in. Long-press a suggestion to stop it from appearing. When split, suggestions sit above the two halves, not over the middle where thumbs can't reach.
-- Hold a key for the symbol in its corner (digits on the top row, `@#$_&-+()` and `*"':;!?` below) and accented letters; slide to pick. Hold period for more punctuation, and symbol keys for their variants (½, €, ±, «…).
+- Once a word is finished (with a space, or by tapping a suggestion), the bar suggests the next word; tap one to add it, and the bar suggests the one after that. Word pairs you type are learned and move up quickly. The built-in pairs come from web text, so they lean formal until it learns yours, and have nothing after "it's" or "I'll". Nothing is suggested at the start of a sentence or in address fields.
+- Hold a key for the symbol in its corner (digits on the top row, `@#$_&-+()` and `*"':;!?` below) and accented letters; slide to pick. Hold period for more punctuation, and symbol keys for their variants (½, €, ±, «…). Right after a swiped or picked word, a digit or symbol gets a space before it ("hello 5"); punctuation that ends a word (`. , ! ? ; : ) ' " - /` and similar) doesn't.
 - Slide left from backspace to select whole words (about one key width per word); lift to delete them. Backspace deletes when you lift (or once held), so sliding left and back deletes nothing. Slides on space and backspace cover the same distance folded and split.
 - Hold comma for emoji (recently used first). Turn on "Emoji key" in settings for a dedicated emoji key instead; holding comma then opens settings.
 - Slide along the space bar to move the cursor. Long-press space to switch keyboards. The gear in the suggestion bar opens settings.
@@ -61,11 +62,11 @@ Tap the arrows at the right end of the suggestion bar to put all the letters in 
 
 ## Settings
 
-Split mode (auto when the screen is at least 600 dp wide, always, or never), one-row height, key height, split width, split edge margin, staggered or aligned split rows, how long both thumbs may be up mid-word, number row, emoji key (off: hold comma for emoji), apostrophe key (split), symbol hints, key popup, long-press delay, auto-capitalization (follows each app's sentence-caps setting; also "i" → "I"), double-space period, vibration strength (off, light, medium, strong), feeling the swipe as it moves, a double tick when a swiped word is recognized, swipe trails, autocorrect, offensive-word filter, and word learning. Sliders apply as you drag, so with the keyboard open over the test box you see sizes change live. Words you type twice that aren't in the dictionary are learned; names you capitalize twice stay capitalized.
+Split mode (auto when the screen is at least 600 dp wide, always, or never), one-row height, key height, split width, split edge margin, staggered or aligned split rows, how long both thumbs may be up mid-word, number row, emoji key (off: hold comma for emoji), apostrophe key (split), symbol hints, key popup, long-press delay, auto-capitalization (follows each app's sentence-caps setting; also "i" → "I"), double-space period, vibration strength (off, light, medium, strong), feeling the swipe as it moves, a double tick when a swiped word is recognized, swipe trails, autocorrect, next-word suggestions, offensive-word filter, and word learning. Sliders apply as you drag, so with the keyboard open over the test box you see sizes change live. Words you type twice that aren't in the dictionary are learned; names you capitalize twice stay capitalized.
 
 ## Privacy and swipe recording
 
-Butterfly has no internet permission. It stores only the learned-words file and, if you use them, a swipe recording and collected test swipes.
+Butterfly has no internet permission. It stores only the learned words and word pairs and, if you use them, a swipe recording and collected test swipes.
 
 "Record swipes" (off by default) shows a red dot on the left of the suggestion bar while it's on, and saves each swiped word to app storage that is excluded from backups: the stroke points, the key positions, the candidates shown, and the outcome (`kept`, `picked` another suggestion, or `deleted` plus the word written instead within 30 s). Nothing else typed is saved, and password, incognito and no-learning fields are never recorded. "Save recording…" exports it as JSON lines. To measure the decoder against a recording:
 
@@ -122,9 +123,10 @@ Butterfly is licensed under the [Apache License 2.0](LICENSE). It bundles files 
 - Font: key labels use [Google Sans Flex](https://github.com/googlefonts/googlesans-flex) at full roundness, under the SIL Open Font License (`app/src/main/assets/fonts/OFL.txt`). `tools/build_font.py` regenerates it.
 - Icons: [Material Symbols Rounded](https://github.com/google/material-design-icons) (Apache 2.0); the enter, arrow and check icons are drawn to match. `tools/build_icons.py` regenerates them.
 - Emoji list: from Unicode's `emoji-test.txt` (Unicode License v3). `tools/build_emoji.py` regenerates it.
+- Next-word pairs: from Peter Norvig's word-pair counts of the Google Web Trillion Word Corpus, as packaged in [wordsegment](https://github.com/grantjenks/python-wordsegment) (Apache 2.0). `tools/build_bigrams.py` regenerates `bigrams_en.txt`.
 
 ## Known gaps
 
 - Tuned mostly on simulated swipes and two real recordings; more collected test swipes (see above) will help. One-row letters are tuned only on simulated swipes and taps so far; collected one-row swipes are marked `oneRow` in the file.
 - English only. No emoji search, skin tones, GIFs, clipboard or voice typing (long-press space to switch to Gboard for those).
-- No next-word prediction or emoji suggestions; suggestions are for the current word.
+- No emoji suggestions. Next-word suggestions look only at the one word before.

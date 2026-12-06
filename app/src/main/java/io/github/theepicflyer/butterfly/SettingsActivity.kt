@@ -372,6 +372,7 @@ class SettingsActivity : ComponentActivity() {
             SwitchRow("Auto-capitalization", null, Prefs.AUTO_CAPS, prefs.autoCaps)
             SwitchRow("Double-space period", null, Prefs.DOUBLE_SPACE, prefs.doubleSpacePeriod)
             SwitchRow("Autocorrect tapped words", null, Prefs.AUTOCORRECT, prefs.autocorrect)
+            SwitchRow("Next-word suggestions", null, Prefs.NEXT_WORDS, prefs.nextWords)
             SwitchRow("Block offensive words", null, Prefs.BLOCK_OFFENSIVE, prefs.blockOffensive)
             SwitchRow("Learn new words", "Words typed twice are added.", Prefs.LEARN, prefs.learn)
             ActionRow("Forget learned words", "Clears added and removed words.") { confirm = true }
@@ -380,7 +381,7 @@ class SettingsActivity : ComponentActivity() {
             AlertDialog(
                 onDismissRequest = { confirm = false },
                 title = { Text("Forget learned words?") },
-                text = { Text("Added words, word counts and removed suggestions are cleared.") },
+                text = { Text("Added words, word counts, word pairs and removed suggestions are cleared.") },
                 confirmButton = {
                     TextButton(onClick = {
                         confirm = false
