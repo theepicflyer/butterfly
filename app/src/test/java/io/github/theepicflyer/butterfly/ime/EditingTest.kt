@@ -99,9 +99,11 @@ class EditingTest {
     private var touchTime = 100_000L
 
     /** Lays the input view out again, as Android does after the keyboard changes. */
+    private var width = 2076
+
     private fun relayout() {
-        frame.measure(View.MeasureSpec.makeMeasureSpec(2076, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
-        frame.layout(0, 0, 2076, frame.measuredHeight)
+        frame.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
+        frame.layout(0, 0, width, frame.measuredHeight)
     }
 
     /**
@@ -126,7 +128,7 @@ class EditingTest {
 
     /**
      * The same typing on every layout gives the same text: all rows, one row, and one row with
-     * shift and delete in the suggestion bar. Touches land on the keys where each layout has
+     * shift and delete in the suggestion bar, unfolded (split) and folded. Touches land on the keys where each layout has
      * them, so a key one row moves or drops shows up here.
      */
     @Test
@@ -138,8 +140,9 @@ class EditingTest {
                 return super.commitCorrection(info)
             }
         }
-        for ((oneRow, bar) in listOf(false to false, true to false, true to true)) {
-            val case = "one row $oneRow, bar keys $bar"
+        for (w in listOf(2076, 1080)) for ((oneRow, bar) in listOf(false to false, true to false, true to true)) {
+            width = w
+            val case = "width $w, one row $oneRow, bar keys $bar"
             Prefs(ime).sp.edit().putBoolean(Prefs.ONE_ROW, oneRow).putBoolean(Prefs.ONE_ROW_BAR_KEYS, bar).commit()
             shadowOf(Looper.getMainLooper()).idle()
             setField("")
