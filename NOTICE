@@ -8,9 +8,14 @@ This app bundles files that come from other projects, under their own licenses:
 - app/src/main/assets/words_en.txt: word list and frequencies derived from
   wordfreq (https://github.com/rspeer/wordfreq) by Robyn Speer, whose data is
   licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/).
-  The derived list is shared under the same license. SCOWL / wordlist-english
-  and Hunspell en_US (dictionary-en) were used only to decide which rare words
-  to keep; none of their content is included beyond that.
+  The derived list is shared under the same license. Each word's usual case and
+  about 230 newer words come from word counts in WildChat-4.8M
+  (https://huggingface.co/datasets/allenai/WildChat-4.8M, Ai2, ODC-BY 1.0) and
+  FineWeb (https://huggingface.co/datasets/HuggingFaceFW/fineweb, Hugging Face,
+  ODC-BY 1.0); no text from them is included. SCOWL / wordlist-english and
+  Hunspell en_US (dictionary-en) were used only to decide which rare words to
+  keep and which words are common nouns; none of their content is included
+  beyond that.
 
 - app/src/main/assets/fonts/GoogleSansFlex-Rounded.ttf: a subset instance of
   Google Sans Flex (https://github.com/googlefonts/googlesans-flex), licensed

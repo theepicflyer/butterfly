@@ -1149,16 +1149,20 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
 
     private fun applyCase(word: String, mode: Int): String = when (mode) {
         CASE_ALL -> word.uppercase()
-        CASE_FIRST -> word.replaceFirstChar { it.uppercaseChar() }
+        CASE_FIRST -> capitalize(word)
         else -> word
     }
 
     /** Gives [word] the capitalization pattern of what the user typed. */
     private fun matchCase(word: String, typed: String): String = when {
         typed.length > 1 && typed.all { !it.isLetter() || it.isUpperCase() } -> word.uppercase()
-        typed.firstOrNull()?.isUpperCase() == true -> word.replaceFirstChar { it.uppercaseChar() }
+        typed.firstOrNull()?.isUpperCase() == true -> capitalize(word)
         else -> word
     }
+
+    /** First letter capitalized, except in words with their own inner capitals ("iPhone", "eBay"). */
+    private fun capitalize(word: String): String =
+        if (word.drop(1).any { it.isUpperCase() }) word else word.replaceFirstChar { it.uppercaseChar() }
 
     companion object {
         const val SHIFT_OFF = 0

@@ -13,7 +13,8 @@ The corpus is lowercase and has no apostrophes ("dont know"), so a token that is
 words_en.txt but spells an apostrophe word there is read as that word ("dont" -> "don't").
 Tokens that are words themselves stay as they are, so "its" also holds "it's" and "ill" holds
 "I'll"; "it's" and "I'll" get no next words from the table.
-Pairs are kept only when both words are in words_en.txt. Sentence starts ("<s>") are left out:
+Pairs are kept only when both words are in words_en.txt (compared lowercase; the output is
+lowercase too, and the keyboard looks words up without case). Sentence starts ("<s>") are left out:
 they're mostly fragments ("and", "of").
 
 Output format: one line per word, "word<TAB>next:p next:p ...", most likely first, where p is
@@ -86,7 +87,7 @@ def wheel_files(package):
 def main() -> int:
     order = {}
     for i, line in enumerate(open(words_path, encoding="utf-8")):
-        order[line.split("\t")[0]] = i
+        order[line.split("\t")[0].lower()] = i  # the corpus is lowercase
     # Letters-only spelling -> the most frequent apostrophe word ("dont" -> "don't").
     apostrophe = {}
     for w in order:

@@ -14,8 +14,8 @@ android {
         applicationId = "io.github.theepicflyer.butterfly"
         minSdk = 29
         targetSdk = 36
-        versionCode = 21
-        versionName = "0.11.1"
+        versionCode = 22
+        versionName = "0.12.0"
     }
 
     buildFeatures {

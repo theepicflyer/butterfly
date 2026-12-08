@@ -741,6 +741,49 @@ class EditingTest {
     }
 
     @Test
+    fun wordsKeepTheirDictionaryCase() {
+        tap("ask")
+        ime.onKey(Codes.SPACE)
+        swipe("claude")
+        swipe("about")
+        swipe("tiktok")
+        assertEquals("Ask Claude about TikTok", text)
+        key('.')
+        // A sentence start doesn't make "iPhone" "IPhone".
+        swipe("iphone")
+        assertEquals("Ask Claude about TikTok. iPhone", text)
+        ime.onKey(Codes.SPACE)
+        ime.onKey(Codes.SHIFT)
+        swipe("iphone")
+        assertEquals("Ask Claude about TikTok. iPhone iPhone", text)
+    }
+
+    @Test
+    fun tappedLowercaseNamesAreCapitalized() {
+        tap("on")
+        ime.onKey(Codes.SPACE)
+        tap("monday")
+        ime.onKey(Codes.SPACE)
+        tap("my")
+        ime.onKey(Codes.SPACE)
+        tap("iphone")
+        ime.onKey(Codes.SPACE)
+        tap("may")
+        ime.onKey(Codes.SPACE)
+        assertEquals("On Monday my iPhone may ", text)
+    }
+
+    @Test
+    fun forgettingRestoresTheDictionaryCase() {
+        val e = Core.lexicon.find("claude")!!
+        assertEquals("Claude", e.baseDisplay)
+        e.display = "CLAUDE"
+        Core.forgetLearned(ime)
+        assertEquals("Claude", e.display)
+        assertEquals("the", Core.lexicon.find("the")!!.display)
+    }
+
+    @Test
     fun suggestionPickAfterTypingOwesASpace() {
         tap("wor")
         ime.onSuggestionPicked("World")

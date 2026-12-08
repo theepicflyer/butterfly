@@ -12,8 +12,11 @@ import kotlin.math.ln
  */
 class Lexicon {
     class Entry(display: String, val letters: String, val basePrior: Float, val learned: Boolean) {
-        /** The form shown and committed, e.g. "don't" or "Ruan". */
+        /** The form shown and committed, e.g. "don't", "iPhone" or "Ruan". */
         var display: String = display
+
+        /** The form in the dictionary file (or as first learned), before the user's capitals. */
+        var baseDisplay: String = display
 
         /** Hidden from gesture results and corrections (offensive or removed by the user). */
         var blocked = false
@@ -41,7 +44,7 @@ class Lexicon {
     /** Case-insensitive lookup by display form. */
     fun find(word: String): Entry? = byKey[word.lowercase()]
 
-    /** Loads "word<TAB>zipf*100" lines. */
+    /** Loads "word<TAB>zipf*100" lines. The word is in its usual case ("the", "Claude", "iPhone"). */
     fun loadBase(reader: Reader) {
         BufferedReader(reader).useLines { lines ->
             for (line in lines) {

@@ -64,7 +64,7 @@ Tap the arrows at the right end of the suggestion bar to put all the letters in 
 
 ## Settings
 
-Split mode (auto when the screen is at least 600 dp wide, always, or never), one-row height, key height, split width, split edge margin, staggered or aligned split rows, how long both thumbs may be up mid-word, number row, emoji key (off: hold comma for emoji), apostrophe key (split), shift and delete in the suggestion bar (one row), symbol hints, key popup, long-press delay, auto-capitalization (follows each app's sentence-caps setting; also "i" → "I"), double-space period, vibration strength (off, light, medium, strong), feeling the swipe as it moves, a double tick when a swiped word is recognized, swipe trails, autocorrect, next-word suggestions, offensive-word filter, and word learning. Sliders apply as you drag, so with the keyboard open over the test box you see sizes change live. Words you type twice that aren't in the dictionary are learned; names you capitalize twice stay capitalized.
+Split mode (auto when the screen is at least 600 dp wide, always, or never), one-row height, key height, split width, split edge margin, staggered or aligned split rows, how long both thumbs may be up mid-word, number row, emoji key (off: hold comma for emoji), apostrophe key (split), shift and delete in the suggestion bar (one row), symbol hints, key popup, long-press delay, auto-capitalization (follows each app's sentence-caps setting; also "i" → "I", and tapped names get their usual capitals: "monday" → "Monday", "iphone" → "iPhone"), double-space period, vibration strength (off, light, medium, strong), feeling the swipe as it moves, a double tick when a swiped word is recognized, swipe trails, autocorrect, next-word suggestions, offensive-word filter, and word learning. Sliders apply as you drag, so with the keyboard open over the test box you see sizes change live. Words you type twice that aren't in the dictionary are learned; names you capitalize twice stay capitalized.
 
 ## Privacy and swipe recording
 
@@ -87,20 +87,20 @@ Code: `app/src/main/java/io/github/theepicflyer/butterfly/decoder/`.
 1. Touches from the first finger down until every finger has been up for a short gap (90 ms by default) form one word. If no finger slid, they were taps.
 2. With two or more strokes, every letter of a candidate word is typed by one of the strokes, and each stroke traces its letters in order. A stroke normally types the letters on the half it started on, but a thumb may cross to the other half for a letter its path passes over (small cost per crossed letter). The decoder tries the possible ways to share the letters between strokes and keeps the cheapest. A stroke that rests on a key and then drifts toward the next letter, which the other thumb types, may be read as ending at the rest.
 3. Each stroke is compared with the ideal path through its letters' key centers using dynamic time warping. Extra terms check the start and end keys and penalize sharp turns with no key nearby (e.g. retracing E→R→E in "there").
-4. That spatial score is combined with word frequency (about 59,000 English words from [wordfreq](https://github.com/rspeer/wordfreq); rare ones are kept only if a spelling dictionary knows them, so web-text junk like "gte" is left out; see `tools/build_dictionary.py`).
+4. That spatial score is combined with word frequency (about 59,000 English words from [wordfreq](https://github.com/rspeer/wordfreq); rare ones are kept only if a spelling dictionary knows them, so web-text junk like "gte" is left out). Words come out in the case they're usually written ("Claude", "iPhone", "Thursday"), and a couple hundred newer ones ("ChatGPT", "AirPods", "pickleball") are added, both counted in recent text: people's messages to a chatbot ([WildChat](https://huggingface.co/datasets/allenai/WildChat-4.8M)) and a 2025 web crawl ([FineWeb](https://huggingface.co/datasets/HuggingFaceFW/fineweb)). See `tools/build_dictionary.py`.
 5. The best 40 are re-ranked by timing: for each place where the word switches strokes, the earlier letter should have been reached before the later one.
 
 Accuracy on simulated noisy swipes (`DecoderAccuracyTest`):
 
 | | top-1 | top-3 |
 |---|---|---|
-| Two thumbs, split, common words | 92% | 99% |
-| Two thumbs, split, random words from the top 10k | 87% | 97% |
-| One finger, full layout, common words | 87% | 95% |
-| One row, two thumbs, split, common words | 78% | 92% |
-| One row, two thumbs, split, random words from the top 10k | 54% | 81% |
-| One row, one finger, folded, common words | 63% | 81% |
-| One row, two thumbs, folded, common words | 76% | 90% |
+| Two thumbs, split, common words | 93% | 98% |
+| Two thumbs, split, random words from the top 10k | 86% | 96% |
+| One finger, full layout, common words | 88% | 96% |
+| One row, two thumbs, split, common words | 79% | 90% |
+| One row, two thumbs, split, random words from the top 10k | 53% | 77% |
+| One row, one finger, folded, common words | 66% | 82% |
+| One row, two thumbs, folded, common words | 79% | 89% |
 
 On one row, the decoder moves every touch onto the row and reads only left-right position. The same settings scored best there; none of the decoder's tuning knobs moved one-row accuracy by more than a point or two. Tapped words on one row are corrected right 97% of the time in simulation (taps aimed within 0.2 key widths).
 
@@ -121,7 +121,7 @@ Requires JDK 17+ and the Android SDK (platform 36). The settings screen uses Jet
 
 Butterfly is licensed under the [Apache License 2.0](LICENSE). It bundles files from other projects under their own licenses; [NOTICE](NOTICE) lists them:
 
-- Word list: derived from [wordfreq](https://github.com/rspeer/wordfreq) by Robyn Speer (data under CC BY-SA 4.0, so `words_en.txt` is too). `tools/build_dictionary.py` regenerates it.
+- Word list: derived from [wordfreq](https://github.com/rspeer/wordfreq) by Robyn Speer (data under CC BY-SA 4.0, so `words_en.txt` is too), with case and newer words counted in [WildChat-4.8M](https://huggingface.co/datasets/allenai/WildChat-4.8M) (Ai2, ODC-BY) and [FineWeb](https://huggingface.co/datasets/HuggingFaceFW/fineweb) (Hugging Face, ODC-BY). `tools/count_words.py` and `tools/build_dictionary.py` regenerate it.
 - Font: key labels use [Google Sans Flex](https://github.com/googlefonts/googlesans-flex) at full roundness, under the SIL Open Font License (`app/src/main/assets/fonts/OFL.txt`). `tools/build_font.py` regenerates it.
 - Icons: [Material Symbols Rounded](https://github.com/google/material-design-icons) (Apache 2.0); the enter, arrow and check icons are drawn to match. `tools/build_icons.py` regenerates them.
 - Emoji list: from Unicode's `emoji-test.txt` (Unicode License v3). `tools/build_emoji.py` regenerates it.

@@ -25,7 +25,7 @@ class GestureSimulator(private val geo: KeyGeometry, seed: Long) {
     fun oneFinger(word: String): List<Stroke> = simulate(word, sided = false)
 
     private fun simulate(word: String, sided: Boolean): List<Stroke> {
-        val keys = word.filter { it in 'a'..'z' }.map { it - 'a' }
+        val keys = word.lowercase().filter { it in 'a'..'z' }.map { it - 'a' }
         val n = keys.size
         val hit = DoubleArray(n)
         var t = 300.0
@@ -104,7 +104,7 @@ class GestureSimulator(private val geo: KeyGeometry, seed: Long) {
 
     /** Tap positions for typing a word key by key. */
     fun taps(word: String, sd: Double): Pair<FloatArray, FloatArray> {
-        val keys = word.filter { it in 'a'..'z' }.map { it - 'a' }
+        val keys = word.lowercase().filter { it in 'a'..'z' }.map { it - 'a' }
         val xs = FloatArray(keys.size) { (geo.cx[keys[it]] + rnd.nextGaussian() * sd).toFloat() }
         val ys = FloatArray(keys.size) { (geo.cy[keys[it]] + rnd.nextGaussian() * sd).toFloat() }
         return xs to ys
