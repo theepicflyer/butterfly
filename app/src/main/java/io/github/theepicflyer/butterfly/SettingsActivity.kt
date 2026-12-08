@@ -339,6 +339,7 @@ class SettingsActivity : ComponentActivity() {
             SwitchRow("Number row", null, Prefs.NUMBER_ROW, prefs.numberRow)
             SwitchRow("Emoji key", "Otherwise, hold comma.", Prefs.EMOJI_KEY, prefs.emojiKey)
             SwitchRow("Apostrophe key", "Next to L, when split.", Prefs.APOSTROPHE_KEY, prefs.apostropheKey)
+            SwitchRow("Shift and delete in the bar", "With one row.", Prefs.ONE_ROW_BAR_KEYS, prefs.oneRowBarKeys)
             SwitchRow("Symbol hints", "Show what holding a key types.", Prefs.SYMBOL_HINTS, prefs.symbolHints)
             SwitchRow("Key popup", "Show the letter above your finger.", Prefs.KEY_PREVIEW, prefs.keyPreview)
             SliderRow("Long-press delay", null, prefs.longPressMs, 100..700, 10, " ms", Prefs.LONG_PRESS_MS)

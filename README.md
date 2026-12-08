@@ -48,7 +48,7 @@ Left half: `q w e r t / a s d f g / z x c v`. Right half: `y u i o p / h j k l /
 
 ## One-row letters
 
-Tap the arrows at the right end of the suggestion bar to put all the letters in one row, and again to bring the rows back; the keys slide into place. The keyboard is then about two thirds as tall. It stays the way you left it, folded and unfolded. "One-row height" sets how tall the row is (165% of a key row by default); the letters' up-and-down offset grows with it. Unfolded, the row sits a little further in from the screen edges.
+Tap the arrows at the right end of the suggestion bar to put all the letters in one row, and again to bring the rows back; the keys slide into place. The keyboard is then about two thirds as tall. It stays the way you left it, folded and unfolded. "One-row height" sets how tall the row is (165% of a key row by default); the letters' up-and-down offset grows with it. Unfolded, the letters sit a little further in from the screen edges.
 
 ![Folded, one row](docs/keyboard-onerow-folded.png)
 
@@ -57,12 +57,14 @@ Tap the arrows at the right end of the suggestion bar to put all the letters in 
 - The row is QWERTY squashed flat: each column of the keyboard (`q a z`, `w s x`, `e d c`, …) becomes a group of letters, top-row letter first, so every letter stays about where your thumb expects it left to right. Letters sit slightly higher or lower to show their usual row, but only left-right position counts. The row is a bit taller than a normal key row. Unfolded, the row is cut between `g` and `b`, so each thumb has the same letters as on the split layout.
 - Swipe along the row as usual, with one finger or two thumbs. Only left-right movement counts; drifting up or down doesn't matter. Where the path turns and ends says the most; letters passed on a straight run are mostly left to the dictionary.
 - Taps are corrected more boldly than on the full layout: a tap that hits the letter next door and spells another real word ("oh" for "on") is fixed when the intended word is clearly more likely. Backspace right after undoes it, as usual.
-- The bottom row keeps shift, ?123, comma, space, period, backspace and enter. Symbol pages and emoji open at full size. Hold a letter for its symbol and accents as usual (there is no room for the corner hints).
+- Only the letters change. The bottom row is the same as with all rows: space bars, comma and period in the same places and sizes. Shift and backspace sit next to ?123 and enter, which give them half their width; turn on "Shift and delete in the bar" to put them at the two ends of the suggestion bar instead and keep ?123 and enter full width.
+- ?123 opens the symbols at full size, and ABC brings the row back, both with the same sliding animation. Emoji open at full size too.
+- Holding a letter types just the letter: no symbols or accents (there is no room for their hints). Digits and symbols are on ?123.
 - One row is less accurate than the full layout, since letters are packed closer and only one direction carries information (see the table below), so check the suggestion bar more often.
 
 ## Settings
 
-Split mode (auto when the screen is at least 600 dp wide, always, or never), one-row height, key height, split width, split edge margin, staggered or aligned split rows, how long both thumbs may be up mid-word, number row, emoji key (off: hold comma for emoji), apostrophe key (split), symbol hints, key popup, long-press delay, auto-capitalization (follows each app's sentence-caps setting; also "i" → "I"), double-space period, vibration strength (off, light, medium, strong), feeling the swipe as it moves, a double tick when a swiped word is recognized, swipe trails, autocorrect, next-word suggestions, offensive-word filter, and word learning. Sliders apply as you drag, so with the keyboard open over the test box you see sizes change live. Words you type twice that aren't in the dictionary are learned; names you capitalize twice stay capitalized.
+Split mode (auto when the screen is at least 600 dp wide, always, or never), one-row height, key height, split width, split edge margin, staggered or aligned split rows, how long both thumbs may be up mid-word, number row, emoji key (off: hold comma for emoji), apostrophe key (split), shift and delete in the suggestion bar (one row), symbol hints, key popup, long-press delay, auto-capitalization (follows each app's sentence-caps setting; also "i" → "I"), double-space period, vibration strength (off, light, medium, strong), feeling the swipe as it moves, a double tick when a swiped word is recognized, swipe trails, autocorrect, next-word suggestions, offensive-word filter, and word learning. Sliders apply as you drag, so with the keyboard open over the test box you see sizes change live. Words you type twice that aren't in the dictionary are learned; names you capitalize twice stay capitalized.
 
 ## Privacy and swipe recording
 

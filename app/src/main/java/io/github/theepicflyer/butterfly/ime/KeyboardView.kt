@@ -116,18 +116,28 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     var compact = false
         set(value) {
             if (field != value) {
-                val shown = page == Page.LETTERS && isAttachedToWindow && windowVisibility == VISIBLE && width > 0
-                val from = if (shown) model ?: placeFor(width, page, field) else null
+                val from = shownModel()
                 field = value
                 cancelSession()
                 rebuild()
-                if (from != null) startMorph(from) else morphAnim?.cancel()
+                morphFrom(from)
             }
         }
 
     /** Height of the one-row letter row, in regular rows. */
     var oneRowHeight = Layouts.ONE_ROW_HEIGHT
         set(value) { if (field != value) { field = value; rebuild() } }
+
+    /**
+     * One-row letters page: shift and delete sit in the suggestion bar above the keys, one at
+     * each end, instead of next to ?123 and enter. The view draws them above its top; the bar
+     * hands their touches over ([touchFromBar]) and keeps their room free ([barZones]).
+     */
+    var barKeys = false
+        set(value) { if (field != value) { field = value; rebuild() } }
+
+    /** Called after every layout pass (the bar follows the keys: [centerGap], [barZones]). */
+    var onLayoutDone: (() -> Unit)? = null
 
     /** Shown on the space bar, e.g. "Incognito" in private fields. */
     var spaceLabel: String? = null
@@ -136,6 +146,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     /** When false (password fields), sliding a finger never makes a swipe. */
     var gesturesEnabled = true
 
+    /** The page shown. Setting it switches at once; [switchPage] animates. */
     var page = Page.LETTERS
         set(value) {
             if (field != value) {
@@ -146,9 +157,20 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             }
         }
 
+    /**
+     * Shows [to], as when ?123 or ABC is tapped. With the letters in one row the keyboard
+     * changes height on the way, so the keys move as when switching rows ([startMorph]).
+     */
+    fun switchPage(to: Page) {
+        if (to == page) return
+        val from = shownModel()
+        page = to
+        morphFrom(from)
+    }
+
     /** 0 = off, 1 = one letter, 2 = caps lock. */
     var shiftState = 0
-        set(value) { if (field != value) { field = value; invalidate() } }
+        set(value) { if (field != value) { field = value; invalidateAll() } } // shift may be in the bar
     var autoCaps = false
         set(value) { if (field != value) { field = value; invalidate() } }
     /** Drawable for the enter key: `key_enter`, or the field's action (`key_search`, `key_send`, ...). */
@@ -176,11 +198,11 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
 
     /**
      * How much shorter than the letters with all their rows the keys are now measured: the
-     * one-row letters, or a switch on its way. The window keeps that space above the keys, so
-     * switching doesn't resize it. 0 on other pages.
+     * one-row letters, a symbols page without the number row, or a switch on its way. The window
+     * keeps that space above the keys, so switching rows or pages doesn't resize it.
      */
     fun spareHeight(): Int {
-        if (page != Page.LETTERS || (!compact && morphFrom == null) || measuredWidth == 0) return 0
+        if ((!compact && morphFrom == null) || measuredWidth == 0) return 0
         return (fullLetters(measuredWidth).height.roundToInt() - measuredHeight).coerceAtLeast(0)
     }
 
@@ -197,6 +219,9 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             val to = m.keys.filter { it.spec.half == 1 }.minOfOrNull { it.left } ?: return null
             return from to to
         }
+
+    /** Where the keys in the suggestion bar are (x from, x to), so the bar keeps that room free. */
+    fun barZones(): List<Pair<Float, Float>> = model?.barKeys?.map { it.left to it.right } ?: emptyList()
 
     /** The placed key with this code, if shown (for tests). */
     fun keyFor(code: Int): PlacedKey? = model?.keys?.firstOrNull { it.code == code }
@@ -242,6 +267,9 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         apostrophe = apostropheKey,
         oneRowHeight = oneRowHeight,
         oneRowEdge = if (splitFor(width)) Layouts.ONE_ROW_EDGE_DP * density else 0f,
+        barKeys = barKeys,
+        barH = SuggestionStrip.HEIGHT_DP * density,
+        barInset = SuggestionStrip.iconWidth(SuggestionStrip.HEIGHT_DP * density),
     )
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -260,13 +288,28 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     private var morphT = 1f
     private var morphAnim: ValueAnimator? = null
 
-    /** The keys are moving between one row and all rows. */
+    /** The keys are moving between one row and all rows, or between pages of different heights. */
     val isSwitching: Boolean get() = morphFrom != null
+
+    /** The layout on screen, or null when the keyboard isn't showing (then nothing animates). */
+    private fun shownModel(): KeyboardModel? =
+        if (isAttachedToWindow && windowVisibility == VISIBLE && width > 0) model ?: placeFor(width, page, compact) else null
+
+    /**
+     * After a change of rows or page: animates from [from] (the layout that was on screen) to the
+     * new one if the letters went into or out of one row, which changes the keyboard's height.
+     * Other changes (between pages of the same size) are instant.
+     */
+    private fun morphFrom(from: KeyboardModel?) {
+        val to = if (from != null) modelFor(width) else null
+        if (from != null && to != null && from.oneRow != to.oneRow) startMorph(from) else morphAnim?.cancel()
+    }
 
     /**
      * Animates from [from] to the current layout: the view's height and every key's place and
-     * size move together, and letters lose or gain their key caps on the way. Both layouts keep
-     * their bottom rows at the bottom, so the bottom row only changes widths.
+     * size move together; letters lose or gain their key caps on the way, and keys found on one
+     * layout only fade. Both layouts keep their bottom rows at the bottom, and the bottom row is
+     * the same on both, so it stays still.
      */
     private fun startMorph(from: KeyboardModel) {
         morphAnim?.cancel()
@@ -296,6 +339,15 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         morphT = 1f
         requestLayout()
         invalidate()
+    }
+
+    /** A touch ended a switch early, and the view hasn't been laid out at its new height yet. */
+    private var settling = false
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        if (morphFrom == null) settling = false
+        onLayoutDone?.invoke()
     }
 
     override fun onDetachedFromWindow() {
@@ -363,9 +415,48 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     private var popup: Popup? = null
 
     @SuppressLint("ClickableViewAccessibility")
-    override fun onTouchEvent(e: MotionEvent): Boolean {
-        // Keys are on the move for a fifth of a second after switching to or from one row.
-        if (morphFrom != null) return true
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        dispatch(event, null)
+        return true
+    }
+
+    /**
+     * Touches on the keys in the suggestion bar ([barKeys]), passed on by the bar: [dy] is the
+     * bar's top minus this view's top. A cancel there drops only those fingers.
+     */
+    fun touchFromBar(event: MotionEvent, dy: Float) {
+        if (event.actionMasked == MotionEvent.ACTION_CANCEL) {
+            for (i in 0 until event.pointerCount) pointers.remove(event.getPointerId(i))
+            invalidateAll()
+            return
+        }
+        dispatch(event, dy)
+    }
+
+    /** Handles a touch on the view, or with [barDy] on the suggestion bar (see [touchFromBar]). */
+    private fun dispatch(event: MotionEvent, barDy: Float?) {
+        if (morphFrom != null) {
+            // A finger landing while the keys move (a fifth of a second after a switch) ends the
+            // move at once and goes to the new layout, so a quick ?123 then 5 isn't lost.
+            val a = event.actionMasked
+            if (a != MotionEvent.ACTION_DOWN && a != MotionEvent.ACTION_POINTER_DOWN) return
+            morphAnim?.end()
+            settling = true
+        }
+        // Until the next layout pass the view still has its height from mid-switch. Keys are
+        // drawn from its bottom (which stays put on screen), so measure touches from there. The
+        // bar's keys hang from the view's top, which is where the bar is.
+        val dy = barDy ?: if (settling) ((model?.height?.roundToInt() ?: height) - height).toFloat() else 0f
+        val e = if (dy == 0f) event else MotionEvent.obtain(event).apply { offsetLocation(0f, dy) }
+        try {
+            handleTouch(e)
+        } finally {
+            if (e !== event) e.recycle()
+        }
+        invalidateAll()
+    }
+
+    private fun handleTouch(e: MotionEvent) {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val i = e.actionIndex
@@ -385,8 +476,6 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             }
             MotionEvent.ACTION_CANCEL -> cancelSession()
         }
-        invalidateAll()
-        return true
     }
 
     /** Redraws this view and the strip area above it, where popups and previews are drawn. */
@@ -700,7 +789,9 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             else -> 0
         }
         if (iconId != 0) {
-            val size = m.keyH * if (code == Codes.SHIFT) 0.52f else 0.48f
+            // Narrow (one-row shift and delete beside ?123 and enter) or short (in the bar) keys
+            // get a smaller icon.
+            val size = minOf(m.keyH * if (code == Codes.SHIFT) 0.52f else 0.48f, rect.width() * 0.8f, rect.height() * 0.72f)
             icon(iconId).draw(canvas, rect.centerX(), rect.centerY(), size, fg)
             return
         }
@@ -723,6 +814,9 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             }
         }
         if (label.isNotEmpty()) {
+            val room = rect.width() - 6 * density // ?123 beside shift on one row is narrow
+            val w = textPaint.measureText(label)
+            if (w > room && room > 0) textPaint.textSize *= room / w
             textPaint.color = if (code == Codes.SPACE) theme.textDim else fg
             val ty = rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2
             canvas.drawText(label, rect.centerX(), ty, textPaint)
@@ -741,53 +835,94 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     }
 
     /**
-     * One frame of the switch between one row and all rows, [t] of the way from [from] to [to].
-     * Keys are matched by code and half and drawn between their two places. Positions are
-     * interpolated from the top while the height is too, which keeps the bottom row in place.
+     * One frame of a switch, [t] of the way from [from] to [to]: between one row and all rows, or
+     * between one-row letters and a symbols page. Keys found on both layouts ([morphCode]) are
+     * drawn between their two places; a letter between a cap and the one-row strip loses or gains
+     * its cap. Keys on one layout only fade out or in, held to the bottom like the rest.
+     * Positions are interpolated from the top while the height is too, which keeps the bottom row
+     * in place.
      */
     private fun drawMorph(canvas: Canvas, from: KeyboardModel, to: KeyboardModel, t: Float, upper: Boolean) {
-        val row = if (to.oneRow) to else from
-        val full = if (to.oneRow) from else to
-        val p = if (to.oneRow) t else 1 - t // how far toward one row
-        fun mix(a: Float, b: Float) = a + (b - a) * p
-        // The strip's rules fade in, the top one moving down from the top of the letter rows.
-        val gap = 3 * density
-        linePaint.color = theme.divider
-        linePaint.alpha = (linePaint.alpha * p).roundToInt()
-        linePaint.strokeWidth = density
-        for (strip in row.strips) {
-            val letters = full.keys.filter { it.spec.isLetter && it.spec.half == strip.spec.half }
-            val top = mix(letters.minOf { it.top }, strip.top) + gap
-            val bottom = mix(letters.maxOf { it.bottom }, strip.bottom) - gap
-            canvas.drawLine(strip.left + gap, top, strip.right - gap, top, linePaint)
-            canvas.drawLine(strip.left + gap, bottom, strip.right - gap, bottom, linePaint)
-        }
+        fun mix(a: Float, b: Float) = a + (b - a) * t
         val h = from.height + (to.height - from.height) * t
-        val unmatched = full.keys.toMutableList()
-        for (r in row.keys) {
-            val f = unmatched.firstOrNull { it.code == r.code && it.spec.half == r.spec.half }
-            if (f == null) {
-                // Not on the other layout (none today): fade it in place.
-                drawFaded(canvas, row, r, p, h, upper)
-                continue
-            }
-            unmatched.remove(f)
-            val strip = row.stripOf(r)
-            if (strip != null) {
-                drawMorphLetter(canvas, full, f, r, strip, p, upper)
-            } else {
-                val k = PlacedKey(r.spec, mix(f.left, r.left), mix(f.top, r.top), mix(f.right, r.right), mix(f.bottom, r.bottom))
-                drawKey(canvas, to, k, false, upper)
+        // Nothing over the suggestion bar, except keys that are in it on either layout.
+        val top = minOf(0f, from.barKeys.minOfOrNull { it.top } ?: 0f, to.barKeys.minOfOrNull { it.top } ?: 0f)
+        canvas.save()
+        canvas.clipRect(0f, top, width.toFloat(), height.toFloat())
+        drawMorphRules(canvas, from, to, 1 - t, h)
+        drawMorphRules(canvas, to, from, t, h)
+        val pending = to.keys.toMutableList()
+        val gone = ArrayList<PlacedKey>()
+        val pairs = ArrayList<Pair<PlacedKey, PlacedKey>>()
+        for (f in from.keys) {
+            val id = morphCode(from, f)
+            val r = pending.firstOrNull { morphCode(to, it) == id && it.spec.half == f.spec.half }
+            if (r == null) gone.add(f) else pairs.add(f to r).also { pending.remove(r) }
+        }
+        // Keys on the way out go under the ones that stay (?123 grows over the fading shift).
+        drawFaded(canvas, from, gone, 1 - t, h, upper)
+        for ((f, r) in pairs) {
+            val fromStrip = from.stripOf(f)
+            val toStrip = to.stripOf(r)
+            when {
+                toStrip != null && fromStrip == null -> drawMorphLetter(canvas, from, f, r, toStrip, t, upper)
+                fromStrip != null && toStrip == null -> drawMorphLetter(canvas, to, r, f, fromStrip, 1 - t, upper)
+                else -> {
+                    // ?123 becomes ABC halfway.
+                    val spec = if (t < 0.5f) f.spec else r.spec
+                    val k = PlacedKey(spec, mix(f.left, r.left), mix(f.top, r.top), mix(f.right, r.right), mix(f.bottom, r.bottom))
+                    drawKey(canvas, to, k, false, upper)
+                }
             }
         }
-        for (f in unmatched) drawFaded(canvas, full, f, 1 - p, h, upper)
+        drawFaded(canvas, to, pending, t, h, upper)
+        canvas.restore()
     }
 
-    private fun drawFaded(canvas: Canvas, m: KeyboardModel, k: PlacedKey, alpha: Float, h: Float, upper: Boolean) {
+    /** What a key is during a switch: its code, except that ?123 on the letters page and ABC are one key. */
+    private fun morphCode(m: KeyboardModel, k: PlacedKey): Int =
+        if (k.code == Codes.LETTERS || k.code == Codes.SYMBOLS && m.page == Page.LETTERS) PAGE_KEY else k.code
+
+    /**
+     * The rules around [m]'s one-row strip during a switch, [alpha] of the way to [m]. Switching
+     * rows, the top one moves down from the top of the letter rows on [other] as they fade in;
+     * switching pages, they fade with the letters.
+     */
+    private fun drawMorphRules(canvas: Canvas, m: KeyboardModel, other: KeyboardModel, alpha: Float, h: Float) {
+        if (!m.oneRow) return
+        fun mix(a: Float, b: Float) = a + (b - a) * alpha
+        val gap = 3 * density
+        linePaint.color = theme.divider
+        linePaint.alpha = (linePaint.alpha * alpha).roundToInt()
+        linePaint.strokeWidth = density
         val dy = h - m.height
-        canvas.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), (alpha * 255).roundToInt())
-        canvas.translate(0f, dy)
-        drawKey(canvas, m, k, false, upper)
+        for (strip in m.strips) {
+            val letters = other.keys.filter { it.spec.isLetter && it.spec.half == strip.spec.half }
+            val top = if (letters.isEmpty()) strip.top + dy else mix(letters.minOf { it.top }, strip.top)
+            val bottom = if (letters.isEmpty()) strip.bottom + dy else mix(letters.maxOf { it.bottom }, strip.bottom)
+            canvas.drawLine(strip.left + gap, top + gap, strip.right - gap, top + gap, linePaint)
+            canvas.drawLine(strip.left + gap, bottom - gap, strip.right - gap, bottom - gap, linePaint)
+        }
+    }
+
+    /**
+     * [keys] of [m] at [alpha] (one layer for all of them), held to the bottom of a view [h]
+     * tall; keys in the suggestion bar stay where they are.
+     */
+    private fun drawFaded(canvas: Canvas, m: KeyboardModel, keys: List<PlacedKey>, alpha: Float, h: Float, upper: Boolean) {
+        val a = (alpha * 255).roundToInt()
+        if (keys.isEmpty() || a <= 0) return
+        canvas.saveLayerAlpha(0f, minOf(0f, keys.minOf { it.top }), width.toFloat(), height.toFloat(), a)
+        for (k in keys) {
+            canvas.save()
+            if (!k.spec.inBar) {
+                canvas.clipRect(0f, 0f, width.toFloat(), height.toFloat())
+                canvas.translate(0f, h - m.height)
+            }
+            val strip = m.stripOf(k)
+            if (strip != null) drawRowLetter(canvas, m, k, strip, false, upper) else drawKey(canvas, m, k, false, upper)
+            canvas.restore()
+        }
         canvas.restore()
     }
 
@@ -943,8 +1078,11 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     }
 
     companion object {
-        /** Length of the switch between one row and all rows. */
+        /** Length of the switch between one row and all rows (and between one-row letters and symbols). */
         const val MORPH_MS = 220L
+
+        /** [morphCode] of ?123 on the letters page and ABC. */
+        private const val PAGE_KEY = Int.MIN_VALUE
         /** Key widths a finger must slide before a touch counts as a swipe. */
         const val TAP_SLOP = 0.45f
         const val FADE_MS = 260L

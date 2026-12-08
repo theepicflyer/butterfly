@@ -20,7 +20,9 @@ import kotlin.math.roundToInt
  * an icon on the left says so, and while swipes are being recorded a red dot does (each with a
  * label when there are no suggestions). On the right, always, a button switches the letters
  * between one row and all rows ([compact]); with nothing to show, a gear next to it opens
- * settings. The space at each end is always kept free, so the slots never shift.
+ * settings. The space at each end is always kept free, so the slots never shift. With the
+ * letters in one row, the keyboard may put shift and delete in the bar, inside those ends
+ * ([barZones]): the keyboard draws them, and the bar hands their touches over ([onBarTouch]).
  */
 @SuppressLint("ViewConstructor")
 class SuggestionStrip(context: Context, private val listener: Listener) : View(context) {
@@ -51,6 +53,14 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
     /** In split layouts, the empty middle between the halves (x from, x to), which thumbs can't reach. */
     var gap: Pair<Float, Float>? = null
         set(value) { if (field != value) { field = value; layoutSlots(); invalidate() } }
+
+    /** Keys the keyboard draws in the bar (x from, x to): no suggestions go there. */
+    var barZones: List<Pair<Float, Float>> = emptyList()
+        set(value) { if (field != value) { field = value; layoutSlots(); invalidate() } }
+
+    /** Gets every touch that starts on one of [barZones], until its last finger lifts. */
+    var onBarTouch: ((MotionEvent) -> Unit)? = null
+    private var passing = false
 
     private val density = resources.displayMetrics.density
     private var words: List<String> = emptyList()
@@ -99,11 +109,15 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
      * Width kept free on the left for the privacy icon or recording dot, and on the right for the
      * one-row button. Always reserved, so suggestions don't move when the icon comes and goes.
      */
-    private fun iconW(): Float = height * 0.9f
+    private fun iconW(): Float = iconWidth(height.toFloat())
+
+    /** Left and right ends of the room for suggestions: inside the icons and [barZones]. */
+    private fun slotsLeft(): Float = maxOf(iconW(), barZones.filter { it.first < width / 2f }.maxOfOrNull { it.second } ?: 0f)
+    private fun slotsRight(): Float = minOf(width - iconW(), barZones.filter { it.first >= width / 2f }.minOfOrNull { it.first } ?: width.toFloat())
 
     private fun layoutSlots() {
-        val left = iconW()
-        val right = width - iconW()
+        val left = slotsLeft()
+        val right = slotsRight()
         val g = gap
         val bounds = ArrayList<Pair<Float, Float>>()
         val order: List<Int> // slot indices, best word first
@@ -172,9 +186,10 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
             indicator?.let {
                 labelPaint.color = theme.textDim
                 labelPaint.textSize = h * 0.34f
-                canvas.drawText(it, left, h / 2 - (labelPaint.descent() + labelPaint.ascent()) / 2, labelPaint)
+                val x = slotsLeft() + if (slotsLeft() > left) 8 * density else 0f
+                canvas.drawText(it, x, h / 2 - (labelPaint.descent() + labelPaint.ascent()) / 2, labelPaint)
             }
-            settingsIcon.draw(canvas, width - left - h * 0.5f, h / 2, h * 0.5f, theme.textDim)
+            settingsIcon.draw(canvas, slotsRight() - h * 0.5f, h / 2, h * 0.5f, theme.textDim)
             return
         }
         divider.color = theme.divider
@@ -207,13 +222,19 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) passing = barZones.any { e.x >= it.first && e.x < it.second } && onBarTouch != null
+        if (passing) {
+            onBarTouch?.invoke(e)
+            if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) passing = false
+            return true
+        }
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 longFired = false
                 if (e.x >= width - iconW()) {
                     pressedSlot = TOGGLE
                 } else if (words.isEmpty()) {
-                    pressedSlot = if (e.x > width - iconW() - height) SETTINGS else -1
+                    pressedSlot = if (e.x > slotsRight() - height && e.x < slotsRight()) SETTINGS else -1
                 } else {
                     pressedSlot = slotAt(e.x) // -1 over the icon or the gap
                     if (pressedSlot >= 0) handler.postDelayed(longPress, 500)
@@ -244,6 +265,9 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
 
     companion object {
         const val HEIGHT_DP = 44
+
+        /** Room kept at each end of a bar [height] px tall for its icons. */
+        fun iconWidth(height: Float): Float = height * 0.9f
         private const val SETTINGS = -2
         private const val TOGGLE = -3
     }

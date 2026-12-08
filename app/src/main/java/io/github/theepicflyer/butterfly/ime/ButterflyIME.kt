@@ -155,8 +155,13 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
                 insets
             }
         }
-        // Keep suggestions off the middle gap of a split layout, which thumbs can't reach.
-        kv.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> st.gap = kv.centerGap }
+        // Keep suggestions off the middle gap of a split layout, which thumbs can't reach, and off
+        // shift and delete when the one-row layout puts them in the bar.
+        kv.onLayoutDone = {
+            st.gap = kv.centerGap
+            st.barZones = kv.barZones()
+        }
+        st.onBarTouch = { e -> kv.touchFromBar(e, (st.top - kv.top).toFloat()) }
         keyboard = kv
         strip = st
         emoji = ep
@@ -240,6 +245,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         kv.apostropheKey = prefs.apostropheKey
         kv.compact = prefs.oneRow
         kv.oneRowHeight = prefs.oneRowHeight / 100f
+        kv.barKeys = prefs.oneRowBarKeys
         kv.rebuild()
         strip?.recording = recording
         strip?.compact = prefs.oneRow
@@ -576,9 +582,9 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
             Codes.DELETE -> onDelete(ic, undo)
             Codes.SPACE -> onSpace(ic)
             Codes.ENTER -> onEnter(ic)
-            Codes.SYMBOLS -> keyboard?.page = Page.SYMBOLS
-            Codes.SYMBOLS2 -> keyboard?.page = Page.SYMBOLS2
-            Codes.LETTERS -> keyboard?.page = Page.LETTERS
+            Codes.SYMBOLS -> keyboard?.switchPage(Page.SYMBOLS)
+            Codes.SYMBOLS2 -> keyboard?.switchPage(Page.SYMBOLS2)
+            Codes.LETTERS -> keyboard?.switchPage(Page.LETTERS)
             Codes.EMOJI -> showEmoji(true)
             else -> if (code > 0) onCharacter(ic, code)
         }

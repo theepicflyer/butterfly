@@ -96,6 +96,75 @@ class EditingTest {
 
     private fun key(c: Char) = ime.onKey(c.code)
 
+    private var touchTime = 100_000L
+
+    /** Lays the input view out again, as Android does after the keyboard changes. */
+    private fun relayout() {
+        frame.measure(View.MeasureSpec.makeMeasureSpec(2076, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
+        frame.layout(0, 0, 2076, frame.measuredHeight)
+    }
+
+    /**
+     * Taps the key with [code] (on [half] when there are two) with a real touch: on the keys, or
+     * on the suggestion bar for a key that sits there. Then lets the word session end.
+     */
+    private fun press(code: Int, half: Int = 0) {
+        relayout()
+        val k = keyboard.keyFor(code, half) ?: throw AssertionError("no key $code")
+        val (view, y) = if (k.spec.inBar) child<SuggestionStrip>() to k.cy + child<SuggestionStrip>().height else keyboard to k.cy
+        val t = touchTime
+        touchTime += 300
+        for ((action, time) in listOf(android.view.MotionEvent.ACTION_DOWN to t, android.view.MotionEvent.ACTION_UP to t + 60)) {
+            val e = android.view.MotionEvent.obtain(t, time, action, k.cx, y, 0)
+            view.dispatchTouchEvent(e)
+            e.recycle()
+        }
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(200))
+    }
+
+    private fun press(c: Char) = press(c.code)
+
+    /**
+     * The same typing on every layout gives the same text: all rows, one row, and one row with
+     * shift and delete in the suggestion bar. Touches land on the keys where each layout has
+     * them, so a key one row moves or drops shows up here.
+     */
+    @Test
+    fun oneRowTypesLikeAllRows() {
+        val flashes = ArrayList<CorrectionInfo>()
+        ime.ic = object : InputConnectionWrapper(ime.ic, true) {
+            override fun commitCorrection(info: CorrectionInfo): Boolean {
+                flashes.add(info)
+                return super.commitCorrection(info)
+            }
+        }
+        for ((oneRow, bar) in listOf(false to false, true to false, true to true)) {
+            val case = "one row $oneRow, bar keys $bar"
+            Prefs(ime).sp.edit().putBoolean(Prefs.ONE_ROW, oneRow).putBoolean(Prefs.ONE_ROW_BAR_KEYS, bar).commit()
+            shadowOf(Looper.getMainLooper()).idle()
+            setField("")
+            flashes.clear()
+            for (c in "helko") press(c) // k for l
+            press(Codes.SPACE, 1) // the right thumb's space
+            assertEquals(case, "Hello ", text)
+            assertEquals(case, listOf("helko>hello"), flashes.map { "${it.oldText}>${it.newText}".lowercase() })
+            press(Codes.SYMBOLS)
+            press('5')
+            press(',')
+            press(Codes.LETTERS)
+            press(Codes.SPACE, 0)
+            press(Codes.SHIFT)
+            for (c in "ok") press(c)
+            press('.')
+            assertEquals(case, "Hello 5, Ok.", text)
+            press(Codes.DELETE)
+            press(Codes.DELETE)
+            assertEquals(case, "Hello 5, O", text)
+            press(Codes.ENTER)
+            assertEquals(case, "Hello 5, O\n", text)
+        }
+    }
+
     @Test
     fun swipedWordsGetSpacesAndCapitals() {
         swipe("the")
