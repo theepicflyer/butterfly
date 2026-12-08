@@ -112,14 +112,20 @@ class LanguageModel private constructor(
         session.close()
     }
 
+    /** Ends profiling (see [load]) and returns the file it wrote. */
+    fun endProfiling(): String = session.endProfiling()
+
     companion object {
         const val MODEL = "model.onnx"
         const val TOKENS = "tokens.txt"
         const val MERGES = "merges.txt"
         const val PROPS = "lm.properties"
 
-        /** Loads an unpacked model package (the files above) from [dir]. */
-        fun load(dir: File, threads: Int = 2): LanguageModel {
+        /**
+         * Loads an unpacked model package (the files above) from [dir]. [profile]: a path prefix
+         * for ONNX Runtime's per-node timings, written by [endProfiling].
+         */
+        fun load(dir: File, threads: Int = 2, profile: String? = null): LanguageModel {
             val props = Properties().apply { File(dir, PROPS).reader().use { load(it) } }
             val tokens = File(dir, TOKENS).readLines().let { if (it.lastOrNull() == "") it.dropLast(1) else it }
             val merges = File(dir, MERGES).readLines().filter { it.isNotEmpty() }
@@ -129,6 +135,7 @@ class LanguageModel private constructor(
                 setIntraOpNumThreads(threads)
                 setInterOpNumThreads(1)
                 setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                if (profile != null) enableProfiling(profile)
             }
             val session = opts.use { env.createSession(File(dir, MODEL).path, it) }
             return LanguageModel(env, session, bpe, props)
