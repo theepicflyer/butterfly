@@ -9,7 +9,7 @@ Two-thumb swipe keyboard (Android IME) for foldables, built for the Pixel 10 Pro
 - The language model package is a separate release (`lm-2`, and the older `lm-1`; not marked latest); see `tools/CLAUDE.md` before publishing another.
 - A push to `main` publishes a GitHub release `v<versionName>` with the APK, but only if that tag doesn't exist yet and both jobs passed (`release` job). Bump `versionCode` and `versionName` in `app/build.gradle.kts` in each PR that should ship.
 - Keep `README.md` in sync with features and the settings list. Keep the CLAUDE.md files up to date (see below).
-- Nothing here can run on a real phone. When a change depends on device behavior (window insets, system bars, haptics), say it is untested on device.
+- Sessions usually can't reach a real phone. When the owner connects theirs over wireless adb, see "On the phone" below. Otherwise, when a change depends on device behavior (window insets, system bars, haptics), say it is untested on device.
 
 ## Build and test
 
@@ -21,6 +21,14 @@ Two-thumb swipe keyboard (Android IME) for foldables, built for the Pixel 10 Pro
 - Needs JDK 17+ and Android SDK platform 36 (`local.properties` → `/opt/android-sdk` in the cloud environment).
 - Maven Central (`repo.maven.apache.org`) sometimes returns 429 in cloud sessions. The environment's setup script installs `~/.gradle/init.d/maven-mirror.gradle`, which tries Google's mirror first. It only covers dependencies, not Gradle plugins: if plugin resolution gets 429s, pass another init script with `-I` that adds the same mirror to `pluginManagement` in `beforeSettings` (and to `dependencyResolutionManagement` if the installed one is missing). The mirror is `https://maven-central.storage-download.googleapis.com/maven2`.
 - Robolectric screenshot tests write PNGs to `app/build/screenshots/`. Look at them after UI changes. The README images in `docs/` are copies: `keyboard-unfolded.png`, `keyboard-folded.png`, `keyboard-popup.png` (from `keyboard-unfolded-popup.png`), `keyboard-incognito.png` (from `keyboard-unfolded-incognito.png`), `emoji-unfolded.png`, `keyboard-onerow-folded.png` and `keyboard-onerow-unfolded.png` (from `keyboard-folded-onerow.png` and `keyboard-unfolded-onerow.png`), `keyboard-apostrophe.png` (from `keyboard-unfolded-apostrophe.png`). Animation frames land in `morph-unfolded/`, `morph-folded/` (one-row switch), `morph-symbols-unfolded/`, `morph-symbols-folded/` (one-row letters to symbols and back) and `intro/` (settings intro); `ffmpeg` is installed for turning them into preview videos.
+
+## On the phone
+
+Sometimes the owner pairs their Pixel 10 Pro Fold for wireless debugging. `adb mdns services` shows it, then `adb connect <ip:port>`. It is their daily phone: ask before changing settings or data, and don't tap through the intro.
+- Release, debug and CI builds are all signed with the checked-in `keystore/debug.keystore`, so `adb install -r` keeps settings, learned words and the model. Without a local SDK, build a branch's APK in CI (`gh workflow run build.yml --ref <branch>`, then `gh run download <id> -n butterfly-apk`).
+- The installed build isn't debuggable: no `run-as`, so the app's files (model, swipe recording) can't be read. Logcat, `dumpsys meminfo`, and per-thread CPU in `/proc/<pid>/task/*/stat` work. Model timings: `lm/CLAUDE.md`.
+- Screenshots: `adb exec-out screencap -p -d <id>`, ids from `dumpsys SurfaceFlinger --display-id` (the inner and outer screens are separate displays; folded is 1080×2364).
+- `uiautomator dump` sees the settings screen's text but not keys (the keyboard is one custom view): tap keys at coordinates read off a screenshot. `input tap` typing isn't saved by swipe recording, but it teaches word pairs and learned words. `input swipe` is one finger, so two-thumb swipes can't be scripted this way.
 
 ## Where things are
 

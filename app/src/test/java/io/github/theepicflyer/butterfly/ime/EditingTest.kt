@@ -868,6 +868,23 @@ class EditingTest {
     }
 
     @Test
+    fun modelNextWordsComeWithoutTheTableFirst() {
+        val strip = child<SuggestionStrip>()
+        installModel()
+        setField("Please fill out ")
+        settle()
+        tap("the")
+        val typing = strip.shownSlots()
+        key(' ')
+        // Until the model has read "the", the strip keeps what it showed, and a pick from it does nothing.
+        assertEquals(typing, strip.shownSlots())
+        ime.onSuggestionPicked(typing.first().first)
+        assertEquals("Please fill out the ", text)
+        settle()
+        assertTrue(strip.shownSlots().toString(), "form" in strip.shownSlots().map { it.first })
+    }
+
+    @Test
     fun importTakesOnlyTheKnownFile() {
         assertEquals("Not a Butterfly model file", Lm.install(ime, "not a model".byteInputStream()))
         assertFalse(Lm.dir(ime).exists())
