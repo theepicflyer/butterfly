@@ -108,10 +108,16 @@ class Bpe(tokens: List<String>, merges: List<String>) {
     }
 
     companion object {
-        /** GPT-2's pre-tokenizer pattern, with Unicode-aware \s like the Rust regex crate. */
-        private val PATTERN: Pattern = Pattern.compile(
-            "'s|'t|'re|'ve|'m|'ll|'d| ?\\p{L}+| ?\\p{N}+| ?[^\\s\\p{L}\\p{N}]+|\\s+(?!\\S)|\\s+",
-            Pattern.UNICODE_CHARACTER_CLASS,
+        /**
+         * Unicode White_Space, which is what \s means in the Rust regex crate. Spelled out because
+         * Android's Pattern rejects UNICODE_CHARACTER_CLASS ("Unsupported flags") and the JVM's \s
+         * is ASCII without it; \p{L} and \p{N} are Unicode in both.
+         */
+        private const val WS = "\t\n\u000B\u000C\r \u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000"
+
+        /** GPT-2's pre-tokenizer pattern. No flags: Android supports only a few. */
+        internal val PATTERN: Pattern = Pattern.compile(
+            "'s|'t|'re|'ve|'m|'ll|'d| ?\\p{L}+| ?\\p{N}+| ?[^$WS\\p{L}\\p{N}]+|[$WS]+(?![^$WS])|[$WS]+",
         )
 
         private fun pair(a: Int, b: Int): Long = (a.toLong() shl 32) or (b.toLong() and 0xffffffffL)

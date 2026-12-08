@@ -192,7 +192,7 @@ object Lm {
                 Log.w(TAG, "could not load the language model", e)
                 model = null
                 scores = null
-                post(State.FAILED, e.message ?: e.javaClass.simpleName, known)
+                post(State.FAILED, describe(e), known)
             }
         }
     }
@@ -277,6 +277,13 @@ object Lm {
             post(State.MISSING, null, null)
         }
         main.post { results.clear() }
+    }
+
+    /** The innermost cause's message: class names are shrunk in release builds, so they say nothing. */
+    private fun describe(e: Throwable): String {
+        var c = e
+        while (c.cause != null && c.cause !== c) c = c.cause!!
+        return c.message ?: e.message ?: "unknown error"
     }
 
     private fun post(s: State, err: String?, m: Model?) {

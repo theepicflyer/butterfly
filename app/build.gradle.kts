@@ -65,8 +65,8 @@ android {
         applicationId = "io.github.theepicflyer.butterfly"
         minSdk = 29
         targetSdk = 36
-        versionCode = 23
-        versionName = "0.13.0"
+        versionCode = 24
+        versionName = "0.13.1"
 
         // ONNX Runtime's native library is the bulk of the APK; the phone is arm64.
         ndk { abiFilters += "arm64-v8a" }
