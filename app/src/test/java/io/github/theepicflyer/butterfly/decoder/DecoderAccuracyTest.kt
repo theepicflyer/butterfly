@@ -2,6 +2,7 @@ package io.github.theepicflyer.butterfly.decoder
 
 import io.github.theepicflyer.butterfly.ime.KeyboardModel
 import io.github.theepicflyer.butterfly.ime.Page
+import io.github.theepicflyer.butterfly.lm.TestModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -122,6 +123,50 @@ class DecoderAccuracyTest {
         val freq = evaluate(dec, fullGeo, frequencyWeighted(400, 9), sided = true, seed = 10)
         println("two thumbs, full, frequency-weighted: $freq")
         assertTrue("frequency-weighted top-1 $freq", freq.top1 >= 0.87)
+    }
+
+    /**
+     * The words of the collection phrases, each decoded with and without the phrase before it
+     * through the language model, as the keyboard does once the model is installed. Skipped
+     * without the model.
+     */
+    @Test
+    fun withContext() {
+        TestModel.assume()
+        val phrases = File("src/main/assets/phrases_en.txt").readLines().filter { it.isNotBlank() }
+        val dec = GestureDecoder(lex)
+        val cases = listOf(
+            Triple("two thumbs, split", splitGeo, true),
+            Triple("one finger, full", fullGeo, false),
+            Triple("two thumbs, one row, split", rowSplitGeo, true),
+            Triple("one finger, one row, full", rowFullGeo, false),
+        )
+        for ((name, geo, sided) in cases) {
+            val sim = GestureSimulator(geo, 31)
+            var n = 0
+            var plain = 0
+            var withLm = 0
+            val fixed = ArrayList<String>()
+            val broken = ArrayList<String>()
+            for (p in phrases) {
+                val words = p.split(' ').map { lex.find(it)!! }
+                for ((i, e) in words.withIndex()) {
+                    val before = words.take(i).mapIndexed { j, w -> if (j == 0) w.display.replaceFirstChar { it.uppercaseChar() } else w.display }
+                    val strokes = if (sided) sim.twoThumbs(e.display) else sim.oneFinger(e.display)
+                    val a = dec.decode(strokes, geo, 3).firstOrNull()?.entry
+                    val b = dec.decode(strokes, geo, 3, TestModel.context(lex, before.joinToString(" "))).firstOrNull()?.entry
+                    n++
+                    if (a === e) plain++
+                    if (b === e) withLm++
+                    if (a !== e && b === e) fixed.add("${before.takeLast(3).joinToString(" ")} [${e.display}] (was ${a?.display})")
+                    if (a === e && b !== e) broken.add("${before.takeLast(3).joinToString(" ")} [${e.display}] (now ${b?.display})")
+                }
+            }
+            println("$name: top-1 %.1f%% without the model, %.1f%% with it, of %d words".format(100.0 * plain / n, 100.0 * withLm / n, n))
+            println("  fixed: ${fixed.take(8)}")
+            println("  broken: ${broken.take(8)}")
+            assertTrue("$name: $withLm < $plain", withLm >= plain)
+        }
     }
 
     /** "from" and "form" use the same keys per thumb; only the order the thumbs land differs. */

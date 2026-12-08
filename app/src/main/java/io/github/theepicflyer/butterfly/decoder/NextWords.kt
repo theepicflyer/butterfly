@@ -39,19 +39,30 @@ class NextWords(private val lexicon: Lexicon) {
 
     /**
      * Up to [limit] words likely to follow [prev], best first. A pair the user typed n times out
-     * of N after [prev] adds n / (N + 2) to the table's probability: once is 1/3, which beats
-     * all but the strongest pairs ("thank you" is 0.67). Blocked words are left out.
+     * of N after [prev] adds n / (N + 2) to the probability: once is 1/3, which beats all but
+     * the strongest pairs ("thank you" is 0.67). Blocked words are left out.
+     *
+     * With [model] (P(word | text so far) for every entry, from the language model) the
+     * probabilities are the model's and [prev] may be null (the start of a sentence or field);
+     * without it they come from the fixed table of pairs.
      */
-    fun predict(prev: String, limit: Int): List<Lexicon.Entry> {
-        val e = lexicon.find(prev) ?: return emptyList()
+    fun predict(prev: String?, limit: Int, model: FloatArray? = null): List<Lexicon.Entry> {
+        val e = prev?.let { lexicon.find(it) }
+        if (model == null && e == null) return emptyList()
         val score = HashMap<Lexicon.Entry, Float>()
-        val followers = base[e]
-        if (followers != null) {
-            for (i in followers.words.indices) score[followers.words[i]] = followers.p[i]
+        if (model != null) {
+            for (i in topIndices(model, limit * 3)) score[lexicon[i]] = model[i]
+        } else {
+            val followers = base[e]
+            if (followers != null) {
+                for (i in followers.words.indices) score[followers.words[i]] = followers.p[i]
+            }
         }
-        user[e]?.let { counts ->
-            val total = counts.values.sum()
-            for ((next, n) in counts) score[next] = (score[next] ?: 0f) + n.toFloat() / (total + 2)
+        if (e != null) {
+            user[e]?.let { counts ->
+                val total = counts.values.sum()
+                for ((next, n) in counts) score[next] = (score[next] ?: model?.getOrNull(next.index) ?: 0f) + n.toFloat() / (total + 2)
+            }
         }
         return score.entries.asSequence()
             .filter { !it.key.blocked && it.key !== e }
@@ -59,6 +70,25 @@ class NextWords(private val lexicon: Lexicon) {
             .take(limit)
             .map { it.key }
             .toList()
+    }
+
+    /** Indices of the [k] largest values, skipping blocked entries. */
+    private fun topIndices(p: FloatArray, k: Int): IntArray {
+        val idx = IntArray(k) { -1 }
+        val v = FloatArray(k) { Float.NEGATIVE_INFINITY }
+        for (i in p.indices) {
+            val x = p[i]
+            if (x <= v[k - 1] || lexicon[i].blocked) continue
+            var j = k - 1
+            while (j > 0 && v[j - 1] < x) {
+                v[j] = v[j - 1]
+                idx[j] = idx[j - 1]
+                j--
+            }
+            v[j] = x
+            idx[j] = i
+        }
+        return idx.filter { it >= 0 }.toIntArray()
     }
 
     /** Records that the user typed [next] right after [prev]. Both must be dictionary words. */

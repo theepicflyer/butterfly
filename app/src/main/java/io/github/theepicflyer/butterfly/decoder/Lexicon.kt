@@ -11,7 +11,8 @@ import kotlin.math.ln
  * [Entry.blocked] instead.
  */
 class Lexicon {
-    class Entry(display: String, val letters: String, val basePrior: Float, val learned: Boolean) {
+    /** [index]: position in the lexicon (entries are never removed, so it stays put). */
+    class Entry(display: String, val letters: String, val basePrior: Float, val learned: Boolean, val index: Int) {
         /** The form shown and committed, e.g. "don't", "iPhone" or "Ruan". */
         var display: String = display
 
@@ -28,9 +29,13 @@ class Lexicon {
         /** Key index (0..25) of every letter. */
         val keys: ByteArray = ByteArray(letters.length) { (letters[it] - 'a').toByte() }
 
+        /** Extra prior for words the user types often. */
+        val userBoost: Float
+            get() = if (userCount > 0) USER_BOOST * ln(1f + userCount) else 0f
+
         /** Log-probability-like prior in nats; higher is more likely. */
         val prior: Float
-            get() = basePrior + if (userCount > 0) USER_BOOST * ln(1f + userCount) else 0f
+            get() = basePrior + userBoost
     }
 
     private val list = ArrayList<Entry>(90_000)
@@ -40,6 +45,16 @@ class Lexicon {
 
     val size: Int get() = list.size
     operator fun get(i: Int): Entry = list[i]
+
+    /**
+     * Prior of entry [i]: from [context] (priors for the words that fit the text before the
+     * cursor, from the language model, indexed like the lexicon) when it has one for [i], else
+     * the word's own frequency; plus the user's boost either way.
+     */
+    fun prior(i: Int, context: FloatArray?): Float {
+        val e = list[i]
+        return if (context != null && i < context.size) context[i] + e.userBoost else e.prior
+    }
 
     /** Case-insensitive lookup by display form. */
     fun find(word: String): Entry? = byKey[word.lowercase()]
@@ -61,7 +76,7 @@ class Lexicon {
     fun add(word: String, prior: Float, learned: Boolean): Entry? {
         byKey[word.lowercase()]?.let { return it }
         val letters = lettersOf(word) ?: return null
-        val e = Entry(word, letters, prior, learned)
+        val e = Entry(word, letters, prior, learned, list.size)
         list.add(e)
         byKey[word.lowercase()] = e
         sortedByLetters = null
@@ -69,8 +84,8 @@ class Lexicon {
         return e
     }
 
-    /** Entries whose letters start with [prefix], most likely first. */
-    fun completions(prefix: String, limit: Int, exclude: Set<String> = emptySet()): List<Entry> {
+    /** Entries whose letters start with [prefix], most likely first ([context]: see [prior]). */
+    fun completions(prefix: String, limit: Int, exclude: Set<String> = emptySet(), context: FloatArray? = null): List<Entry> {
         if (prefix.isEmpty()) return emptyList()
         val sorted = sortedIndex()
         var lo = 0
@@ -87,13 +102,13 @@ class Lexicon {
             if (!e.blocked && e.display !in exclude) {
                 best.add(e)
                 if (best.size > limit * 4) {
-                    best.sortByDescending { it.prior }
+                    best.sortByDescending { prior(it.index, context) }
                     while (best.size > limit) best.removeAt(best.size - 1)
                 }
             }
             i++
         }
-        best.sortByDescending { it.prior }
+        best.sortByDescending { prior(it.index, context) }
         return if (best.size > limit) best.subList(0, limit).toList() else best
     }
 

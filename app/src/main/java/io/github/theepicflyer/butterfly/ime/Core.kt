@@ -157,6 +157,7 @@ object Core {
                 loading = false
                 waiting.forEach { it() }
                 waiting.clear()
+                Lm.load(app)
             }
         }
     }

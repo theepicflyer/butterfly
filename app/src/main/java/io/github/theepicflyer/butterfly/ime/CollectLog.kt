@@ -20,7 +20,9 @@ import java.util.concurrent.Executors
  * it back.
  * The screen and the keyboard share a process, so this is plain state, used on the main thread.
  *
- * Same format as [SwipeLog] (without "time" and the outcome fields), plus "label" and "phrase".
+ * Same format as [SwipeLog] (without "time" and the outcome fields), plus "label", "phrase" and
+ * "pos" (the label's index among the phrase's words, so tests can give the decoder the words
+ * before it).
  */
 object CollectLog {
     private const val TAG = "Butterfly"
@@ -87,12 +89,13 @@ object CollectLog {
         file = file(context)
     }
 
-    /** A swiped word meant to be [label] was decoded as [candidates]. */
-    fun gesture(strokes: List<Stroke>, geometry: KeyGeometry, split: Boolean, candidates: List<String>, phrase: String, label: String) {
+    /** A swiped word meant to be [label], word [pos] of [phrase], was decoded as [candidates]. */
+    fun gesture(strokes: List<Stroke>, geometry: KeyGeometry, split: Boolean, candidates: List<String>, phrase: String, label: String, pos: Int) {
         if (candidates.isEmpty() || strokes.isEmpty()) return
         val line = SwipeLog.swipeJson(strokes, geometry, split, candidates)
             .put("label", label)
             .put("phrase", phrase)
+            .put("pos", pos)
             .toString()
         val f = file ?: return
         io.execute {

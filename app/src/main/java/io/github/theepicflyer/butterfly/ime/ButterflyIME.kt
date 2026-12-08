@@ -304,6 +304,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         keyboard?.cancelSession()
         currentInputConnection?.finishComposingText()
         resetWord()
+        Lm.clearCache()
         Core.saveIfDirty()
         SwipeLog.flush()
         super.onFinishInputView(finishingInput)
@@ -535,7 +536,9 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         if (!Core.ready || !gesturesAllowed) return
         val collectPhrase = if (collecting) CollectLog.phrase else null
         val label = if (collectPhrase != null) CollectLog.label else null
-        val results = Core.decoder.decode(strokes, geometry, 8)
+        // The word being composed, if any, is committed before this one: the model reads it too.
+        val context = lmResult(afterComposing = true)?.priors
+        val results = Core.decoder.decode(strokes, geometry, 8, context)
         if (results.isEmpty()) {
             updateSuggestions()
             return
@@ -553,7 +556,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         // Every swipe on the collection screen is the next word of its phrase, right or wrong.
         collected = collectPhrase != null && label != null
         if (collectPhrase != null && label != null) {
-            CollectLog.gesture(strokes, geometry, keyboard?.isSplit == true, candidates, collectPhrase, label)
+            CollectLog.gesture(strokes, geometry, keyboard?.isSplit == true, candidates, collectPhrase, label, CollectLog.word)
             CollectLog.advance()
         }
         if (prefs.wordTick) keyboard?.haptics?.wordDone()
@@ -969,43 +972,102 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
             // Only the alternatives: the swiped word is already in the text.
             val cur = composing.toString()
             st.setSuggestions(candidates.filter { it != cur }, boldBest = false)
+            lmResult(afterComposing = true) // have the next word's scores ready
             return
         }
         val typed = composing.toString()
+        val context = lmResult(afterComposing = false)?.priors
         val out = LinkedHashSet<String>()
-        val correction = autocorrection(typed)
+        val correction = autocorrection(typed, context)
         if (correction != null) out.add(correction)
         out.add(typed)
         val letters = Lexicon.lettersOf(typed)
         val geo = tapGeometry
         if (letters != null && geo != null && tapX.size == letters.length && geo === keyboard?.geometry) {
-            for (r in Core.corrector.correct(tapX.toFloatArray(), tapY.toFloatArray(), geo, 3)) {
+            for (r in Core.corrector.correct(tapX.toFloatArray(), tapY.toFloatArray(), geo, 3, context)) {
                 out.add(matchCase(r.entry.display, typed))
             }
         }
         if (letters != null) {
-            for (e in Core.lexicon.completions(letters, 4)) out.add(matchCase(e.display, typed))
+            for (e in Core.lexicon.completions(letters, 4, context = context)) out.add(matchCase(e.display, typed))
         }
         st.setSuggestions(out.toList())
     }
 
     /**
-     * Words likely to follow the word just finished: the picked swiped word, or the word before
-     * the cursor when a space follows it (or is owed). None at the start of a sentence, in the
+     * Words likely to come next: after the picked swiped word, or at the cursor. With the
+     * language model, from everything before the cursor, also at the start of a sentence (and
+     * of the field, if the model knows how messages start). Without it, from the word before
+     * the cursor when a space follows it (or is owed), so none at a sentence start. None in the
      * middle of a word, or in fields that want no corrections (addresses, codes).
      */
     private fun nextWords(): List<String> {
         if (!autocorrectAllowed || collecting || !prefs.nextWords) return emptyList()
+        val ic = currentInputConnection ?: return emptyList()
         val prev = if (composing.isNotEmpty()) {
             composing.toString()
         } else {
-            val ic = currentInputConnection ?: return emptyList()
             if (!ic.getSelectedText(0).isNullOrEmpty()) return emptyList()
             if (ic.getTextAfterCursor(1, 0)?.firstOrNull()?.let(::isWordChar) == true) return emptyList()
-            previousWord(ic, skip = 0, spaced = !phantomSpace) ?: return emptyList()
+            previousWord(ic, skip = 0, spaced = !phantomSpace)
+        }
+        val model = lmResult(afterComposing = true)?.probs
+        if (prev == null) {
+            if (model == null) return emptyList()
+            // Right after a word with no space, the word may go on.
+            if (!phantomSpace && ic.getTextBeforeCursor(1, 0)?.firstOrNull()?.let(::isWordChar) == true) return emptyList()
         }
         val mode = caseMode()
-        return Core.nextWords.predict(prev, NEXT_WORDS).map { applyCase(it.display, mode) }.distinct()
+        return Core.nextWords.predict(prev, NEXT_WORDS, model).map { applyCase(it.display, mode) }.distinct()
+    }
+
+    // ---- language model ----
+
+    /**
+     * The text before the word slot being typed or about to be, and whether a space comes
+     * between, as the language model reads it; null where it doesn't run. [afterComposing]: the
+     * composing word is finished (swiped, picked, or about to be committed) and comes before
+     * the slot; otherwise the slot is the composing word itself.
+     */
+    private fun lmSlot(afterComposing: Boolean): Pair<String, Boolean>? {
+        if (!suggestionsAllowed || !autocorrectAllowed || Lm.state != Lm.State.READY) return null
+        val ic = currentInputConnection ?: return null
+        var text = ic.getTextBeforeCursor(LM_CHARS, 0)?.toString() ?: return null
+        val whole = text.length < LM_CHARS
+        val cut = if (!afterComposing && composing.isNotEmpty() && text.endsWith(composing)) composing.length else 0
+        text = text.substring(0, text.length - cut)
+        if (!whole) {
+            // Start at a fixed place in the field that moves on in steps, so the start stays
+            // put while typing and the model can keep what it already read.
+            val end = cursorOffset(ic).let { if (it >= 0) it - cut else -1 }
+            var from = if (end >= 0) (end - LM_KEEP) / LM_STEP * LM_STEP - (end - text.length) else text.length - LM_KEEP
+            from = from.coerceIn(0, text.length)
+            val space = text.indexOf(' ', from)
+            text = if (space >= 0) text.substring(space + 1) else text.substring(from)
+        }
+        val owed = afterComposing && composing.isNotEmpty() || phantomSpace
+        if (text.isEmpty() && whole && !Lm.startsText) return null
+        return when {
+            text.endsWith(" ") -> text.dropLast(1) to true
+            owed && text.isNotEmpty() -> text to true
+            text.isEmpty() || text.last() == '\n' || text.last() in "([{\"“‘'" -> text to false
+            else -> text to true
+        }
+    }
+
+    /**
+     * The language model's scores for the slot (see [lmSlot]) if they are ready. Otherwise they
+     * are asked for, and the suggestions are shown again when they arrive.
+     */
+    private fun lmResult(afterComposing: Boolean): Lm.Result? {
+        val (text, spaced) = lmSlot(afterComposing) ?: return null
+        val key = Lm.key(text, spaced)
+        Lm.cached(key)?.let { return it }
+        Lm.request(text, spaced) {
+            val now = lmSlot(afterComposing) ?: return@request
+            if (Lm.key(now.first, now.second) == key) updateSuggestions()
+        }
+        return null
     }
 
     /**
@@ -1034,8 +1096,8 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         previousWord(ic, skip = word.length, spaced = true)?.let { Core.learnPair(it, word) }
     }
 
-    /** A better word for what was tapped, or null to keep it as typed. */
-    private fun autocorrection(typed: String): String? {
+    /** A better word for what was tapped, or null to keep it as typed. [context]: see [lmResult]. */
+    private fun autocorrection(typed: String, context: FloatArray? = lmResult(afterComposing = false)?.priors): String? {
         if (!autocorrectAllowed || !prefs.autocorrect || suppressAutocorrect || !Core.ready) return null
         if (resumed?.startsWith(typed) == true) return null // picked back up, nothing added
         if (prefs.autoCaps && typed == typed.lowercase()) Core.capitalizedForm(typed)?.let { return it }
@@ -1052,7 +1114,9 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         var exact: Lexicon.Entry? = null
         if (known == null) for (i in Core.lexicon.withLetterCount(letters.length)) {
             val e = Core.lexicon[i]
-            if (e.letters == letters && !e.blocked && (exact == null || e.prior > exact.prior)) exact = e
+            if (e.letters == letters && !e.blocked &&
+                (exact == null || Core.lexicon.prior(i, context) > Core.lexicon.prior(exact.index, context))
+            ) exact = e
         }
         exact?.let { e ->
             val fixed = matchCase(e.display, typed)
@@ -1060,9 +1124,9 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         }
         val xs = tapX.toFloatArray()
         val ys = tapY.toFloatArray()
-        val best = Core.corrector.correct(xs, ys, geo, 1).firstOrNull() ?: return null
+        val best = Core.corrector.correct(xs, ys, geo, 1, context).firstOrNull() ?: return null
         if (best.spatialCost > 0.5f * letters.length + 0.6f) return null
-        if (known != null && (best.entry === known || best.score - Core.corrector.score(known, xs, ys, geo) < ONE_ROW_MARGIN)) return null
+        if (known != null && (best.entry === known || best.score - Core.corrector.score(known, xs, ys, geo, context) < ONE_ROW_MARGIN)) return null
         val fixed = matchCase(best.entry.display, typed)
         return if (fixed == typed) null else fixed
     }
@@ -1177,6 +1241,15 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
 
         /** Next-word suggestions shown (the strip has up to five slots). */
         private const val NEXT_WORDS = 5
+
+        /**
+         * Text before the cursor the language model reads: the whole field up to [LM_CHARS],
+         * else from a point [LM_KEEP] to [LM_KEEP] + [LM_STEP] characters back that moves on in
+         * steps of [LM_STEP], so the model keeps what it read for a while.
+         */
+        private const val LM_CHARS = 400
+        private const val LM_KEEP = 256
+        private const val LM_STEP = 128
 
         /** Typed right after a word without the space it would otherwise get. */
         private const val ATTACHED = ".,!?;:)]}>%'\"’”…-–—_/\\"

@@ -19,7 +19,7 @@ class TapCorrector(private val lex: Lexicon) {
     class Result(val entry: Lexicon.Entry, val score: Float, val spatialCost: Float)
 
     /** Score of [entry] for these taps (same formula as [correct]). */
-    fun score(entry: Lexicon.Entry, xs: FloatArray, ysIn: FloatArray, geo: KeyGeometry): Float {
+    fun score(entry: Lexicon.Entry, xs: FloatArray, ysIn: FloatArray, geo: KeyGeometry, context: FloatArray? = null): Float {
         if (entry.keys.size != xs.size) return Float.NEGATIVE_INFINITY
         val ys = geo.onRow(ysIn)
         var c = 0f
@@ -28,12 +28,13 @@ class TapCorrector(private val lex: Lexicon) {
             c += d * d
         }
         val s = sigmaFor(geo)
-        return -c / (2 * s * s) + lmWeight * entry.prior
+        return -c / (2 * s * s) + lmWeight * lex.prior(entry.index, context)
     }
 
     private fun sigmaFor(geo: KeyGeometry) = if (geo.rowY != null) rowSigma else sigma
 
-    fun correct(xs: FloatArray, ysIn: FloatArray, geo: KeyGeometry, limit: Int): List<Result> {
+    /** The best words for these taps; [context]: see [Lexicon.prior]. */
+    fun correct(xs: FloatArray, ysIn: FloatArray, geo: KeyGeometry, limit: Int, context: FloatArray? = null): List<Result> {
         val n = xs.size
         if (n == 0) return emptyList()
         val ys = geo.onRow(ysIn) // on the one-row layout only left-right counts
@@ -60,7 +61,7 @@ class TapCorrector(private val lex: Lexicon) {
                 i++
             }
             if (c > bound) continue
-            val score = -c * inv + lmWeight * e.prior
+            val score = -c * inv + lmWeight * lex.prior(w, context)
             if (best.size >= limit && score <= worst) continue
             best.add(Result(e, score, c))
             if (best.size > limit) {

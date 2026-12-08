@@ -1,5 +1,6 @@
 package io.github.theepicflyer.butterfly.decoder
 
+import io.github.theepicflyer.butterfly.lm.TestModel
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -43,6 +44,36 @@ class RecordedSwipesTest {
         assertTrue("recorded swipes top-1 %.1f%% < %.0f%%".format(acc * 100, MIN_TOP1 * 100), acc >= MIN_TOP1)
     }
 
+    /**
+     * The same swipes, each read with the phrase before it through the language model, as the
+     * keyboard does once the model is installed. Skipped without the model.
+     */
+    @Test
+    fun recordedSwipesWithContext() {
+        TestModel.assume()
+        val lex = DecoderAccuracyTest.lex
+        val files = Recordings.dir.listFiles { f -> f.name.endsWith(".jsonl") }.orEmpty().sortedBy { it.name }
+        assumeTrue(files.isNotEmpty())
+        val dec = GestureDecoder(lex)
+        var n = 0
+        var plain = 0
+        var withLm = 0
+        for (f in files) {
+            val samples = Recordings.load(f, lex).samples.filter { it.before != null }
+            val without = Recordings.score(dec, samples)
+            val with = Recordings.score(dec, samples) { s -> TestModel.context(lex, s.before!!) }
+            println("${f.name}: without the model $without")
+            println("${f.name}: with the model    $with")
+            with.misses.forEach { println("  miss: $it") }
+            n += with.n
+            plain += without.top1
+            withLm += with.top1
+        }
+        println("all recordings: top1 %.1f%% without the model, %.1f%% with it, of %d".format(100.0 * plain / n, 100.0 * withLm / n, n))
+        assertTrue("with the model %d < without %d".format(withLm, plain), withLm >= plain)
+        assertTrue("with the model top-1 %.1f%% < %.0f%%".format(100.0 * withLm / n, MIN_TOP1_LM * 100), withLm.toDouble() / n >= MIN_TOP1_LM)
+    }
+
     companion object {
         /**
          * Just below the combined score, 78.8% of 156. `collected-2026-12-04.jsonl` (137 swipes,
@@ -53,5 +84,12 @@ class RecordedSwipesTest {
          * Now swipes and tapped words both count.
          */
         const val MIN_TOP1 = 0.78
+
+        /**
+         * With the language model (see [recordedSwipesWithContext]): just below 84.6% of 156
+         * with butterfly-lm-1 (SmolLM2-135M, 8-bit). Its int8 kernels differ a little between
+         * CPUs, hence the margin.
+         */
+        const val MIN_TOP1_LM = 0.83
     }
 }
