@@ -300,6 +300,27 @@ class KeyboardViewTest {
     }
 
     @Test
+    fun holdingAOneRowLetterOpensNothing() {
+        // No symbol (there's no hint to show it) and no accents: the letter is typed as a tap.
+        val rec = Recorder()
+        val kv = keyboard(2076, rec)
+        kv.compact = true
+        kv.remeasure(2076)
+        val touch = Touch(kv)
+        for ((i, c) in "qe".withIndex()) {
+            val k = kv.keyFor(c.code)!!
+            assertTrue(k.spec.popup.isEmpty() && k.spec.hint == null)
+            val t = 1000L + i * 1000
+            touch.press(0, k.cx, k.cy, t)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(kv.longPressMs + 100))
+            touch.release(0, t + kv.longPressMs + 100)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
+        }
+        assertTrue(rec.texts.isEmpty())
+        assertEquals(listOf("q.", "e."), rec.taps.filter { it.endsWith(".") })
+    }
+
+    @Test
     fun aThumbRestingDuringATwoThumbWordOpensNoPopup() {
         val rec = Recorder()
         val kv = keyboard(2076, rec)
@@ -505,6 +526,80 @@ class KeyboardViewTest {
         assertEquals(short + row * (2f - Layouts.ONE_ROW_HEIGHT), kv.measuredHeight.toFloat(), 1f)
     }
 
+    /**
+     * One row changes only the letters: every key of the bottom row is where it is on the
+     * letters page with all rows, measured from the bottom. Shift and delete take half of ?123
+     * and of enter, or go into the suggestion bar.
+     */
+    @Test
+    fun oneRowKeepsTheBottomRowWhereItIs() {
+        for (width in listOf(2076, 1080)) for (emojiKey in listOf(false, true)) for (numberRow in listOf(false, true)) for (bar in listOf(false, true)) {
+            val full = keyboard(width, Recorder()).apply { this.emojiKey = emojiKey; this.numberRow = numberRow; remeasure(width) }
+            val row = keyboard(width, Recorder()).apply {
+                this.emojiKey = emojiKey; this.numberRow = numberRow; barKeys = bar; compact = true; remeasure(width)
+            }
+            val case = "width $width emoji $emojiKey numbers $numberRow bar $bar"
+            val fullBottom = full.keyFor(Codes.SPACE)!!.top
+            val rowBottom = row.keyFor(Codes.SPACE)!!.top
+            fun near(a: Float, b: Float) = kotlin.math.abs(a - b) < 0.5f
+            for (k in listOf(Codes.SYMBOLS, ','.code, Codes.EMOJI, Codes.SPACE, '.'.code, Codes.ENTER).flatMap { c -> listOf(0, 1).mapNotNull { h -> full.keyFor(c, h)?.takeIf { it.spec.half == h } } }.distinct()) {
+                val r = row.keyFor(k.code, k.spec.half)!!
+                assertTrue("$case ${k.spec.label} top", near(k.top - fullBottom, r.top - rowBottom) && near(k.bottom - fullBottom, r.bottom - rowBottom))
+                when {
+                    !bar && k.code == Codes.SYMBOLS -> {
+                        val shift = row.keyFor(Codes.SHIFT)!!
+                        assertTrue("$case shift then ?123", near(shift.left, k.left) && near(shift.right, r.left) && near(r.right, k.right))
+                    }
+                    !bar && k.code == Codes.ENTER -> {
+                        val del = row.keyFor(Codes.DELETE)!!
+                        assertTrue("$case delete then enter", near(del.left, k.left) && near(del.right, r.left) && near(r.right, k.right))
+                    }
+                    else -> assertTrue("$case ${k.spec.label} x", near(k.left, r.left) && near(k.right, r.right))
+                }
+            }
+            // With the bar keys, the bottom row has nothing else, and shift and delete hang above the keys.
+            val bottomRow = row.keyFor(Codes.SPACE)!!.top
+            val others = listOf(Codes.SHIFT, Codes.DELETE).map { row.keyFor(it)!! }
+            if (bar) assertTrue(case, others.all { it.bottom <= 0f && it.spec.inBar }) else assertTrue(case, others.all { near(it.top, bottomRow) })
+        }
+    }
+
+    @Test
+    fun keysInTheBarTakeTouchesFromThere() {
+        val rec = Recorder()
+        val kv = keyboard(2076, rec)
+        kv.barKeys = true
+        kv.compact = true
+        kv.remeasure(2076)
+        val stripH = SuggestionStrip.HEIGHT_DP * kv.resources.displayMetrics.density
+        val zones = kv.barZones()
+        assertEquals(2, zones.size)
+        val del = kv.keyFor(Codes.DELETE)!!
+        val shift = kv.keyFor(Codes.SHIFT)!!
+        assertTrue(shift.right < kv.centerGap!!.first && del.left > kv.centerGap!!.second)
+        // A touch on the bar, in the bar's own coordinates, reaches the keys.
+        fun barTap(k: PlacedKey, t: Long) {
+            val y = (k.top + k.bottom) / 2 + stripH
+            for ((action, time) in listOf(MotionEvent.ACTION_DOWN to t, MotionEvent.ACTION_UP to t + 50)) {
+                val e = MotionEvent.obtain(t, time, action, k.cx, y, 0)
+                kv.touchFromBar(e, -stripH)
+                e.recycle()
+            }
+        }
+        barTap(shift, 1000)
+        barTap(del, 2000)
+        assertEquals(listOf(Codes.SHIFT, Codes.DELETE), rec.keys)
+        // A touch at the very top of the keys, under shift, is a letter, not shift.
+        Touch(kv).apply { press(0, shift.cx, 1f, 3000); release(0, 3050) }
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
+        assertEquals(listOf(Codes.SHIFT, Codes.DELETE), rec.keys)
+        assertTrue(rec.taps.last().endsWith("."))
+        // On the symbols page, delete is back on the keys and the bar is free.
+        kv.page = Page.SYMBOLS
+        kv.remeasure(2076)
+        assertTrue(kv.barZones().isEmpty())
+    }
+
     @Test
     fun oneRowSwipeIsReadAlongTheRow() {
         val rec = Recorder()
@@ -637,11 +732,24 @@ class KeyboardViewTest {
             File(out, "keyboard-$name-onerow-tap.png").outputStream().use { bmp2.compress(Bitmap.CompressFormat.PNG, 100, it) }
             touch.release(0, 2050)
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
+
+            // Shift and delete in the bar, with suggestions and without.
+            kv.shiftState = 0
+            kv.barKeys = true
+            root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
+            root.layout(0, 0, width, root.measuredHeight)
+            strip.barZones = kv.barZones()
+            for ((suffix, words) in listOf("" to listOf("there", "three", "these", "theme"), "-idle" to emptyList())) {
+                strip.setSuggestions(words)
+                val bmp3 = Bitmap.createBitmap(width, root.measuredHeight, Bitmap.Config.ARGB_8888)
+                root.draw(Canvas(bmp3))
+                File(out, "keyboard-$name-onerow-bar$suffix.png").outputStream().use { bmp3.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
         }
     }
 
     /** Strip and keyboard in an activity's window, so the keyboard animates as it does on screen. */
-    private fun shown(widthPx: Int): Pair<LinearLayout, KeyboardView> {
+    private fun shown(widthPx: Int, rec: Recorder = Recorder()): Pair<LinearLayout, KeyboardView> {
         ShadowChoreographer.setPaused(false)
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         val strip = SuggestionStrip(activity, object : SuggestionStrip.Listener {
@@ -649,7 +757,7 @@ class KeyboardViewTest {
             override fun onSuggestionLongPress(word: String) {}
             override fun onOpenSettings() {}
         })
-        val kv = KeyboardView(activity, Recorder())
+        val kv = KeyboardView(activity, rec)
         val root = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             clipChildren = false
@@ -682,8 +790,6 @@ class KeyboardViewTest {
         frames(KeyboardView.MORPH_MS / 3)
         kv.remeasure(2076)
         assertTrue("${kv.measuredHeight}", kv.measuredHeight in (short + 1) until tall)
-        // Touches are ignored while the keys move.
-        assertEquals(null, kv.keyFor('q'.code)?.let { q -> Touch(kv).press(0, q.cx, q.cy, 1000); null })
         frames(KeyboardView.MORPH_MS + 50)
         kv.remeasure(2076)
         assertEquals(short, kv.measuredHeight)
@@ -693,6 +799,75 @@ class KeyboardViewTest {
         frames(KeyboardView.MORPH_MS + 50)
         kv.remeasure(2076)
         assertEquals(tall, kv.measuredHeight)
+    }
+
+    @Test
+    fun symbolsFromOneRowAnimateAndATouchEndsIt() {
+        val rec = Recorder()
+        val (_, kv) = shown(2076, rec)
+        kv.compact = true
+        frames(KeyboardView.MORPH_MS + 50)
+        kv.remeasure(2076)
+        val short = kv.measuredHeight
+        val tall = keyboard(2076, Recorder()).measuredHeight
+        kv.switchPage(Page.SYMBOLS)
+        kv.remeasure(2076)
+        assertEquals(short, kv.measuredHeight) // starts where it was
+        frames(KeyboardView.MORPH_MS / 3)
+        kv.remeasure(2076)
+        assertTrue("${kv.measuredHeight}", kv.isSwitching && kv.measuredHeight in (short + 1) until tall)
+        // A digit tapped while the keys move: the switch ends and the digit is typed where it
+        // will be, measured from the keyboard's bottom.
+        val five = kv.keyFor('5'.code)!!
+        val y = five.cy - (tall - kv.height)
+        Touch(kv).apply { press(0, five.cx, y, 5000); release(0, 5050) }
+        assertTrue(!kv.isSwitching)
+        assertEquals(listOf('5'.code), rec.keys)
+        kv.remeasure(2076)
+        assertEquals(tall, kv.measuredHeight)
+        // And back to the letters, animated too.
+        kv.switchPage(Page.LETTERS)
+        frames(16)
+        assertTrue(kv.isSwitching)
+        frames(KeyboardView.MORPH_MS + 50)
+        kv.remeasure(2076)
+        assertEquals(short, kv.measuredHeight)
+        // With all rows, pages switch at once (they are the same size).
+        kv.compact = false
+        frames(KeyboardView.MORPH_MS + 50)
+        kv.switchPage(Page.SYMBOLS)
+        assertTrue(!kv.isSwitching)
+    }
+
+    /** Frames of one-row letters to symbols and back, for a look at the animation. */
+    @Test
+    fun oneRowSymbolsFrames() {
+        for ((name, width) in listOf("unfolded" to 2076, "folded" to 1080)) {
+            val out = File("build/screenshots/morph-symbols-$name").apply { deleteRecursively(); mkdirs() }
+            val (root, kv) = shown(width)
+            val tall = root.measuredHeight
+            kv.compact = true
+            frames(KeyboardView.MORPH_MS + 50)
+            var frame = 0
+            fun snap() {
+                root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
+                root.layout(0, 0, width, root.measuredHeight)
+                val bmp = Bitmap.createBitmap(width, tall, Bitmap.Config.ARGB_8888)
+                val c = Canvas(bmp)
+                c.drawColor(0xFFFFFFFF.toInt())
+                c.translate(0f, (tall - root.measuredHeight).toFloat())
+                root.draw(c)
+                File(out, "%03d.png".format(frame++)).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
+            for (page in listOf(Page.SYMBOLS, Page.LETTERS)) {
+                kv.switchPage(page)
+                repeat((KeyboardView.MORPH_MS / 16).toInt() + 3) {
+                    snap()
+                    frames(16)
+                }
+                snap()
+            }
+        }
     }
 
     /** Frames of the switch to one row and back, for a look at the animation. */

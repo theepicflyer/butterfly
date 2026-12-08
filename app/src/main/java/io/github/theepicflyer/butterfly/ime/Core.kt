@@ -53,6 +53,8 @@ class Prefs(context: Context) {
     val oneRow: Boolean get() = sp.getBoolean(ONE_ROW, false)
     /** Height of the one-row letter row, in percent of a regular row. */
     val oneRowHeight: Int get() = sp.getInt(ONE_ROW_HEIGHT, (Layouts.ONE_ROW_HEIGHT * 100).toInt())
+    /** With one row, shift and delete sit in the suggestion bar instead of beside ?123 and enter. */
+    val oneRowBarKeys: Boolean get() = sp.getBoolean(ONE_ROW_BAR_KEYS, false)
 
     companion object {
         const val NAME = "butterfly"
@@ -83,6 +85,7 @@ class Prefs(context: Context) {
         const val EMOJI_KEY = "emoji_key"
         const val ONE_ROW = "one_row"
         const val ONE_ROW_HEIGHT = "one_row_height" // percent of a regular row
+        const val ONE_ROW_BAR_KEYS = "one_row_bar_keys"
         const val RECENT_EMOJI = "recent_emoji"
         const val COLLECT_POS = "collect_pos" // next phrase on the collection screen
     }

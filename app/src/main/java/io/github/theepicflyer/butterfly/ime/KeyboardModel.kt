@@ -23,6 +23,9 @@ class KeySpec(val label: String, val code: Int, val half: Int, val x: Float, val
     /** Types a character (letters, digits, punctuation), as opposed to space and function keys. */
     val isChar: Boolean get() = code > ' '.code
 
+    /** In the suggestion bar, above the keyboard ([Layouts.BAR_ROW]): one-row shift and delete, if set so. */
+    val inBar: Boolean get() = y < 0f
+
     /** Small label in the corner: what a long press types first. */
     var hint: String? = null
 
@@ -92,8 +95,9 @@ object Layouts {
      * [emojiKey], the letters page has an emoji key; without it, holding comma opens emoji. With
      * [stagger], split letter rows step half a key per row; without it they line up. With
      * [apostrophe], the split letters page has an apostrophe key after L. With
-     * [compact], the letters page is one row of letters above the bottom row ([buildCompact]);
-     * other pages are unchanged.
+     * [compact], the letters page is one row of letters above the bottom row ([buildCompact]),
+     * with shift and delete in the bottom row, or above the keys in the suggestion bar with
+     * [barKeys]; other pages are unchanged.
      * Hints and long-press characters are filled in from [LETTER_HINTS], [ACCENTS] and [ALTERNATES].
      */
     fun build(
@@ -104,20 +108,24 @@ object Layouts {
         stagger: Boolean = true,
         compact: Boolean = false,
         apostrophe: Boolean = false,
+        barKeys: Boolean = false,
     ): List<KeySpec> {
         val oneRow = compact && page == Page.LETTERS
         val keys = when {
-            oneRow -> buildCompact(split, emojiKey)
+            oneRow -> buildCompact(split, emojiKey, barKeys)
             split -> buildSplit(page, numberRow, emojiKey, stagger, apostrophe)
             else -> buildFull(page, numberRow, emojiKey)
         }
         val digitsOnTop = numberRow && page == Page.LETTERS
         for (k in keys) {
-            if (k.isLetter) {
+            if (oneRow && k.isLetter) {
+                // One-row letters have no hint (no room) and holding them opens nothing: a thumb
+                // resting on a narrow letter would otherwise type a symbol it can't see.
+                continue
+            } else if (k.isLetter) {
                 val c = k.code.toChar()
                 val hint = LETTER_HINTS[c]
-                // One-row letters are too narrow for a corner hint; holding them still works.
-                k.hint = if (oneRow || digitsOnTop && hint != null && hint[0].isDigit()) null else hint
+                k.hint = if (digitsOnTop && hint != null && hint[0].isDigit()) null else hint
                 k.popup = listOfNotNull(hint) + (ACCENTS[c]?.split(' ') ?: emptyList())
             } else if (k.isChar) {
                 k.popup = ALTERNATES[k.label]?.split(' ') ?: emptyList()
@@ -136,12 +144,21 @@ object Layouts {
         else -> 4
     }
 
+    /** Layout row of the keys that sit in the suggestion bar, above the keyboard ([KeySpec.inBar]). */
+    const val BAR_ROW = -1f
+
+    /** Width of a key in the suggestion bar, in key widths. */
+    const val BAR_KEY_W = 1.25f
+
     /**
      * The one-row letters page: every letter in one row ([ROW_FULL], or [ROW_LEFT] and
-     * [ROW_RIGHT] when split), all letters the same width, then the bottom row with shift and
-     * delete added. No number row: the digits are on hold, as on the other layouts.
+     * [ROW_RIGHT] when split), all letters the same width, over the bottom row of the letters
+     * page with all rows, unchanged: the same keys at the same places, so thumbs find space,
+     * comma and period where they always are. Shift and delete go next to ?123 and enter,
+     * which give them half their width, or with [barKeys] into the suggestion bar
+     * ([BAR_ROW]: one each end). No number row: the digits are on the symbols page.
      */
-    private fun buildCompact(split: Boolean, emojiKey: Boolean): List<KeySpec> {
+    private fun buildCompact(split: Boolean, emojiKey: Boolean, barKeys: Boolean): List<KeySpec> {
         val out = ArrayList<KeySpec>()
         var group = 0
         fun letters(half: Int, columns: String, units: Float) {
@@ -157,22 +174,28 @@ object Layouts {
         if (split) {
             letters(0, ROW_LEFT, SPLIT_UNITS)
             letters(1, ROW_RIGHT, SPLIT_UNITS)
-            out.addAll(
-                RowBuilder(0, 1f).key("shift", Codes.SHIFT).key("?123", Codes.SYMBOLS).key(",").apply {
-                    if (emojiKey) key("emoji", Codes.EMOJI).key("space", Codes.SPACE) else key("space", Codes.SPACE, 2f)
-                }.keys,
-            )
-            out.addAll(
-                RowBuilder(1, 1f).key("space", Codes.SPACE, 1.5f).key(".")
-                    .key("del", Codes.DELETE, 1.25f).key("enter", Codes.ENTER, 1.25f).keys,
-            )
         } else {
             letters(0, ROW_FULL, FULL_UNITS)
-            out.addAll(
-                RowBuilder(0, 1f).key("shift", Codes.SHIFT, 1.25f).key("?123", Codes.SYMBOLS, 1.25f).key(",").apply {
-                    if (emojiKey) key("emoji", Codes.EMOJI).key("space", Codes.SPACE, 2f) else key("space", Codes.SPACE, 3f)
-                }.key(".").key("del", Codes.DELETE, 1.25f).key("enter", Codes.ENTER, 1.25f).keys,
-            )
+        }
+        val bottom = if (split) splitBottom(Page.LETTERS, 1f, emojiKey) else fullBottom(Page.LETTERS, 1f, emojiKey)
+        for (k in bottom) {
+            val halfW = k.w / 2
+            when {
+                barKeys -> out.add(k)
+                k.code == Codes.SYMBOLS -> {
+                    out.add(KeySpec("shift", Codes.SHIFT, k.half, k.x, k.y, halfW))
+                    out.add(KeySpec(k.label, k.code, k.half, k.x + halfW, k.y, halfW))
+                }
+                k.code == Codes.ENTER -> {
+                    out.add(KeySpec("del", Codes.DELETE, k.half, k.x, k.y, halfW))
+                    out.add(KeySpec(k.label, k.code, k.half, k.x + halfW, k.y, halfW))
+                }
+                else -> out.add(k)
+            }
+        }
+        if (barKeys) {
+            out.add(KeySpec("shift", Codes.SHIFT, 0, 0f, BAR_ROW))
+            out.add(KeySpec("del", Codes.DELETE, if (split) 1 else 0, 0f, BAR_ROW))
         }
         return out
     }
@@ -196,10 +219,6 @@ object Layouts {
                 l(0).chars("q w e r t"),
                 l(1).skip(inset).chars("a s d f g"),
                 l(2).key("shift", Codes.SHIFT, 1f + step).chars("z x c v"),
-                // ?123 as wide as enter, and the two spaces the same width.
-                l(3).key("?123", Codes.SYMBOLS, BOTTOM_SIDE).key(",").apply {
-                    if (emojiKey) key("emoji", Codes.EMOJI).key("space", Codes.SPACE, BOTTOM_SPACE - 1f) else key("space", Codes.SPACE, BOTTOM_SPACE)
-                },
                 r(0).chars("y u i o p"),
                 // Right: H as far in as A. Staggered, delete is as wide as shift and B N M sit
                 // next to it; lined up, B is under Y and delete is 2 wide.
@@ -207,30 +226,26 @@ object Layouts {
                 // wide as what is left after L (half a key; a whole one when not staggered).
                 if (apostrophe) r(1).skip(step).chars("h j k l").key("'", w = SPLIT_UNITS - 4f - step) else r(1).skip(inset).chars("h j k l"),
                 r(2).skip(step).chars("b n m").key("del", Codes.DELETE, 2f - step),
-                rightBottom(r(3)),
             )
             Page.SYMBOLS -> listOf(
                 l(0).chars("1 2 3 4 5"),
                 l(1).chars("@ # $ _ &"),
                 l(2).key("=\\<", Codes.SYMBOLS2).chars("* \" : ;"),
-                l(3).key("ABC", Codes.LETTERS, BOTTOM_SIDE).key(",").key("space", Codes.SPACE, BOTTOM_SPACE),
                 r(0).chars("6 7 8 9 0"),
                 r(1).chars("- + ( ) /"),
                 r(2).chars("! ? '").key("del", Codes.DELETE, 2f),
-                rightBottom(r(3)),
             )
             Page.SYMBOLS2 -> listOf(
                 l(0).chars("~ ` | • √"),
                 l(1).chars("π ÷ × ¶ ∆"),
                 l(2).key("?123", Codes.SYMBOLS).chars("£ € ¥ ^"),
-                l(3).key("ABC", Codes.LETTERS, BOTTOM_SIDE).key(",").key("space", Codes.SPACE, BOTTOM_SPACE),
                 r(0).chars("° = { } \\"),
                 r(1).chars("© ® ™ % ["),
                 r(2).chars("] < >").key("del", Codes.DELETE, 2f),
-                rightBottom(r(3)),
             )
         }
         rows.forEach { out.addAll(it.keys) }
+        out.addAll(splitBottom(page, (3 + top).toFloat(), emojiKey))
         return out
     }
 
@@ -238,42 +253,51 @@ object Layouts {
     private const val BOTTOM_SIDE = 1.5f
     private const val BOTTOM_SPACE = SPLIT_UNITS - 1f - BOTTOM_SIDE
 
-    private fun rightBottom(r: RowBuilder) =
-        r.key("space", Codes.SPACE, BOTTOM_SPACE).key(".").key("enter", Codes.ENTER, BOTTOM_SIDE)
+    /**
+     * The split bottom row of [page] at layout row [y], the same on every page: ?123 (ABC on the
+     * symbol pages) as wide as enter, and the two spaces the same width. The one-row letters page
+     * uses it too ([buildCompact]).
+     */
+    private fun splitBottom(page: Page, y: Float, emojiKey: Boolean): List<KeySpec> {
+        val left = RowBuilder(0, y)
+        if (page == Page.LETTERS) left.key("?123", Codes.SYMBOLS, BOTTOM_SIDE) else left.key("ABC", Codes.LETTERS, BOTTOM_SIDE)
+        left.key(",")
+        if (emojiKey && page == Page.LETTERS) left.key("emoji", Codes.EMOJI).key("space", Codes.SPACE, BOTTOM_SPACE - 1f) else left.key("space", Codes.SPACE, BOTTOM_SPACE)
+        val right = RowBuilder(1, y).key("space", Codes.SPACE, BOTTOM_SPACE).key(".").key("enter", Codes.ENTER, BOTTOM_SIDE)
+        return left.keys + right.keys
+    }
+
+    /** The full layout's bottom row of [page] at layout row [y] (also on the one-row letters page). */
+    private fun fullBottom(page: Page, y: Float, emojiKey: Boolean): List<KeySpec> {
+        val row = RowBuilder(0, y)
+        if (page == Page.LETTERS) row.key("?123", Codes.SYMBOLS, 1.5f) else row.key("ABC", Codes.LETTERS, 1.5f)
+        row.key(",")
+        if (emojiKey && page == Page.LETTERS) row.key("emoji", Codes.EMOJI).key("space", Codes.SPACE, 4f) else row.key("space", Codes.SPACE, 5f)
+        return row.key(".").key("enter", Codes.ENTER, 1.5f).keys
+    }
 
     private fun buildFull(page: Page, numberRow: Boolean, emojiKey: Boolean): List<KeySpec> {
         val top = if (numberRow && page == Page.LETTERS) 1 else 0
         fun row(y: Int) = RowBuilder(0, (y + top).toFloat())
-        val bottom = { label: String, code: Int ->
-            row(3).key(label, code, 1.5f).key(",").key("space", Codes.SPACE, 5f).key(".").key("enter", Codes.ENTER, 1.5f)
-        }
         val rows: List<RowBuilder> = when (page) {
             Page.LETTERS -> listOfNotNull(
                 if (top == 1) RowBuilder(0, 0f).chars("1 2 3 4 5 6 7 8 9 0") else null,
                 row(0).chars("q w e r t y u i o p"),
                 row(1).skip(0.5f).chars("a s d f g h j k l"),
                 row(2).key("shift", Codes.SHIFT, 1.5f).chars("z x c v b n m").key("del", Codes.DELETE, 1.5f),
-                if (emojiKey) {
-                    row(3).key("?123", Codes.SYMBOLS, 1.5f).key(",").key("emoji", Codes.EMOJI)
-                        .key("space", Codes.SPACE, 4f).key(".").key("enter", Codes.ENTER, 1.5f)
-                } else {
-                    bottom("?123", Codes.SYMBOLS)
-                },
             )
             Page.SYMBOLS -> listOf(
                 row(0).chars("1 2 3 4 5 6 7 8 9 0"),
                 row(1).chars("@ # $ _ & - + ( ) /"),
                 row(2).key("=\\<", Codes.SYMBOLS2, 1.5f).chars("* \" ' : ; ! ?").key("del", Codes.DELETE, 1.5f),
-                bottom("ABC", Codes.LETTERS),
             )
             Page.SYMBOLS2 -> listOf(
                 row(0).chars("~ ` | • √ π ÷ × ¶ ∆"),
                 row(1).chars("£ € ¥ ^ ° = { } \\ %"),
                 row(2).key("?123", Codes.SYMBOLS, 1.5f).chars("© ® ™ [ ] < >").key("del", Codes.DELETE, 1.5f),
-                bottom("ABC", Codes.LETTERS),
             )
         }
-        return rows.flatMap { it.keys }
+        return rows.flatMap { it.keys } + fullBottom(page, (3 + top).toFloat(), emojiKey)
     }
 
     /** Gboard's long-press symbols for each letter. */
@@ -363,6 +387,9 @@ class KeyboardModel(
         }
     }
 
+    /** Keys drawn in the suggestion bar, above the view ([KeySpec.inBar]). */
+    val barKeys: List<PlacedKey> = keys.filter { it.spec.inBar }
+
     /** True when the letters are in one row (the one-row layout on its letters page). */
     val oneRow: Boolean get() = strips.isNotEmpty()
 
@@ -389,11 +416,17 @@ class KeyboardModel(
 
     val hasLetters: Boolean get() = page == Page.LETTERS
 
-    /** Key under (x, y), or the nearest one within half a key. */
+    /**
+     * Key under (x, y), or the nearest one within half a key. Keys in the suggestion bar
+     * ([KeySpec.inBar], above the view), if any, are found only from above the view, and only
+     * they are.
+     */
     fun keyAt(x: Float, y: Float): PlacedKey? {
         var best: PlacedKey? = null
         var bestD = Float.MAX_VALUE
+        val inBar = y < 0f && barKeys.isNotEmpty()
         for (k in keys) {
+            if (k.spec.inBar != inBar) continue
             val d = k.distanceTo(x, y)
             if (d < bestD) {
                 bestD = d
@@ -415,7 +448,11 @@ class KeyboardModel(
          * @param edgePad horizontal padding at the screen edges in px
          * @param topPad vertical padding above the first row in px
          * @param oneRowHeight one-row letters page: the letter row's height in rows
-         * @param oneRowEdge one-row letters page: extra horizontal padding at the screen edges in px
+         * @param oneRowEdge one-row letters page: extra horizontal padding for the letters at the
+         *   screen edges in px (the bottom row stays where it is on the other layouts)
+         * @param barKeys one-row letters page: shift and delete go in the suggestion bar
+         * @param barH height of the suggestion bar in px; keys there are placed above the view
+         * @param barInset space at each end of the suggestion bar kept for its own icons, in px
          */
         fun place(
             page: Page,
@@ -433,38 +470,44 @@ class KeyboardModel(
             apostrophe: Boolean = false,
             oneRowHeight: Float = Layouts.ONE_ROW_HEIGHT,
             oneRowEdge: Float = 0f,
+            barKeys: Boolean = false,
+            barH: Float = 0f,
+            barInset: Float = 0f,
         ): KeyboardModel {
-            val specs = Layouts.build(page, split, numberRow, emojiKey, stagger, compact, apostrophe)
+            val specs = Layouts.build(page, split, numberRow, emojiKey, stagger, compact, apostrophe, barKeys)
             // Every page is as tall as the letters page, except on the one-row layout: there the
             // symbol pages keep their usual size (one-row symbols would be too small to hit).
             val rowsHigh =
                 if (compact && page != Page.LETTERS) Layouts.rows(page, false) else Layouts.rows(Page.LETTERS, numberRow, compact)
             val oneRow = compact && page == Page.LETTERS
-            // One-row letters page: the letter row is taller ([oneRowHeight] rows), and the keys
-            // keep [oneRowEdge] more from the screen edges.
+            // One-row letters page: the letter row is taller ([oneRowHeight] rows), and the letters
+            // keep [oneRowEdge] more from the screen edges. The bottom row is placed as on the
+            // other layouts.
             val firstH = letterRowH * oneRowHeight
-            val pad = if (oneRow) edgePad + oneRowEdge else edgePad
             val totalH = if (oneRow) firstH + letterRowH else letterRowH * rowsHigh
             val keyH = if (oneRow) letterRowH else totalH / Layouts.rows(page, numberRow, compact)
             fun rowTop(y: Float) = topPad + if (oneRow && y >= 1f) firstH + (y - 1f) * keyH else y * keyH
             fun rowH(y: Float) = if (oneRow && y < 1f) firstH else keyH
             val placed = ArrayList<PlacedKey>(specs.size)
-            val keyW: Float
-            if (split) {
-                val halfW = width * halfFraction
-                keyW = halfW / Layouts.SPLIT_UNITS
-                val origin = floatArrayOf(pad, width - pad - halfW)
-                for (s in specs) {
-                    val l = origin[s.half] + s.x * keyW
-                    val t = rowTop(s.y)
-                    placed.add(PlacedKey(s, l, t, l + s.w * keyW, t + rowH(s.y)))
+            val keyW = if (split) width * halfFraction / Layouts.SPLIT_UNITS else (width - 2 * edgePad) / Layouts.FULL_UNITS
+            for (s in specs) {
+                if (s.inBar) {
+                    // One at each end of the bar, inside the room the bar keeps for its icons.
+                    val w = keyW * Layouts.BAR_KEY_W
+                    val l = if (s.code == Codes.SHIFT) barInset else width - barInset - w
+                    placed.add(PlacedKey(s, l, -barH, l + w, 0f))
+                    continue
                 }
-            } else {
-                keyW = (width - 2 * pad) / Layouts.FULL_UNITS
-                for (s in specs) {
-                    val l = pad + s.x * keyW
-                    val t = rowTop(s.y)
+                val pad = if (oneRow && s.y < 1f) edgePad + oneRowEdge else edgePad
+                val t = rowTop(s.y)
+                if (split) {
+                    val halfW = width * halfFraction
+                    val l = (if (s.half == 0) pad else width - pad - halfW) + s.x * keyW
                     placed.add(PlacedKey(s, l, t, l + s.w * keyW, t + rowH(s.y)))
+                } else {
+                    val unit = (width - 2 * pad) / Layouts.FULL_UNITS
+                    val l = pad + s.x * unit
+                    placed.add(PlacedKey(s, l, t, l + s.w * unit, t + rowH(s.y)))
                 }
             }
             val height = topPad + totalH + bottomPad
