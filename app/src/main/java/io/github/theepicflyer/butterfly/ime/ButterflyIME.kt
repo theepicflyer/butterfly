@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import android.text.InputType
+import android.util.Log
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -537,7 +538,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         val collectPhrase = if (collecting) CollectLog.phrase else null
         val label = if (collectPhrase != null) CollectLog.label else null
         // The word being composed, if any, is committed before this one: the model reads it too.
-        val context = lmResult(afterComposing = true)?.priors
+        val context = lmResult(afterComposing = true, use = "swipe")?.priors
         val results = Core.decoder.decode(strokes, geometry, 8, context)
         if (results.isEmpty()) {
             updateSuggestions()
@@ -1057,12 +1058,15 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
 
     /**
      * The language model's scores for the slot (see [lmSlot]) if they are ready. Otherwise they
-     * are asked for, and the suggestions are shown again when they arrive.
+     * are asked for, and the suggestions are shown again when they arrive. [use]: what needs them
+     * now, logged with whether they were ready (see [Lm.debug]).
      */
-    private fun lmResult(afterComposing: Boolean): Lm.Result? {
+    private fun lmResult(afterComposing: Boolean, use: String? = null): Lm.Result? {
         val (text, spaced) = lmSlot(afterComposing) ?: return null
         val key = Lm.key(text, spaced)
-        Lm.cached(key)?.let { return it }
+        val cached = Lm.cached(key)
+        if (use != null && Lm.debug) Log.d(Lm.TAG, "lm: $use, scores ${if (cached != null) "ready" else "not ready"}")
+        cached?.let { return it }
         Lm.request(text, spaced) {
             val now = lmSlot(afterComposing) ?: return@request
             if (Lm.key(now.first, now.second) == key) updateSuggestions()
@@ -1136,7 +1140,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
     /** Commits the composing word (optionally autocorrected) and returns what was committed. */
     private fun commitWord(ic: InputConnection, autocorrect: Boolean): String {
         val typed = composing.toString()
-        val word = (if (autocorrect && !fromGesture) autocorrection(typed) else null) ?: typed
+        val word = (if (autocorrect && !fromGesture) autocorrection(typed, lmResult(afterComposing = false, use = "autocorrect")?.priors) else null) ?: typed
         ic.commitText(word, 1)
         if (word != typed) flashCorrection(ic, typed, word)
         if (recording && !fromGesture) SwipeLog.typed(word)
