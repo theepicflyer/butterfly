@@ -532,7 +532,7 @@ class KeyboardViewTest {
      * and of enter, or go into the suggestion bar.
      */
     @Test
-    fun oneRowKeepsTheBottomRowWhereItIs() {
+    fun oneRowBottomRow() {
         for (width in listOf(2076, 1080)) for (emojiKey in listOf(false, true)) for (numberRow in listOf(false, true)) for (bar in listOf(false, true)) {
             val full = keyboard(width, Recorder()).apply { this.emojiKey = emojiKey; this.numberRow = numberRow; remeasure(width) }
             val row = keyboard(width, Recorder()).apply {
@@ -542,6 +542,24 @@ class KeyboardViewTest {
             val fullBottom = full.keyFor(Codes.SPACE)!!.top
             val rowBottom = row.keyFor(Codes.SPACE)!!.top
             fun near(a: Float, b: Float) = kotlin.math.abs(a - b) < 0.5f
+            // Folded without the bar keys, the space bar gives up two keys: shift, ?123, delete
+            // and enter are 1.25 keys each, the rest 1 (or the space bar).
+            val folded = width == 1080 && !bar
+            if (folded) {
+                val order = listOf(Codes.SHIFT, Codes.SYMBOLS, ','.code) + (if (emojiKey) listOf(Codes.EMOJI) else emptyList()) +
+                    listOf(Codes.SPACE, '.'.code, Codes.DELETE, Codes.ENTER)
+                val keys = order.map { row.keyFor(it)!! }
+                val unit = row.keyFor(','.code)!!.let { it.right - it.left }
+                for ((a, b) in keys.zipWithNext()) assertTrue("$case ${a.spec.label} before ${b.spec.label}", a.right <= b.left + 0.5f)
+                for (k in keys) assertTrue("$case ${k.spec.label} row", near(k.top, rowBottom))
+                for (c in listOf(Codes.SHIFT, Codes.SYMBOLS, Codes.DELETE, Codes.ENTER)) {
+                    val k = row.keyFor(c)!!
+                    assertTrue("$case ${k.spec.label} width", kotlin.math.abs((k.right - k.left) / unit - 1.25f) < 0.1f)
+                }
+                val space = row.keyFor(Codes.SPACE)!!
+                assertTrue("$case space width", kotlin.math.abs((space.right - space.left) / unit - (if (emojiKey) 2f else 3f)) < 0.2f)
+                continue
+            }
             for (k in listOf(Codes.SYMBOLS, ','.code, Codes.EMOJI, Codes.SPACE, '.'.code, Codes.ENTER).flatMap { c -> listOf(0, 1).mapNotNull { h -> full.keyFor(c, h)?.takeIf { it.spec.half == h } } }.distinct()) {
                 val r = row.keyFor(k.code, k.spec.half)!!
                 assertTrue("$case ${k.spec.label} top", near(k.top - fullBottom, r.top - rowBottom) && near(k.bottom - fullBottom, r.bottom - rowBottom))

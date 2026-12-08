@@ -152,11 +152,13 @@ object Layouts {
 
     /**
      * The one-row letters page: every letter in one row ([ROW_FULL], or [ROW_LEFT] and
-     * [ROW_RIGHT] when split), all letters the same width, over the bottom row of the letters
-     * page with all rows, unchanged: the same keys at the same places, so thumbs find space,
-     * comma and period where they always are. Shift and delete go next to ?123 and enter,
-     * which give them half their width, or with [barKeys] into the suggestion bar
-     * ([BAR_ROW]: one each end). No number row: the digits are on the symbols page.
+     * [ROW_RIGHT] when split), all letters the same width, then a bottom row with shift and
+     * delete. Split, it is the bottom row of the letters page with all rows, unchanged, so
+     * thumbs find space, comma and period where they always are: shift and delete take half of
+     * ?123 and enter. Full width, the space bar gives up two keys instead, and shift, ?123,
+     * delete and enter are 1.25 keys each. With [barKeys], shift and delete go into the
+     * suggestion bar ([BAR_ROW]: one each end) and the bottom row is unchanged on both. No
+     * number row: the digits are on the symbols page.
      */
     private fun buildCompact(split: Boolean, emojiKey: Boolean, barKeys: Boolean): List<KeySpec> {
         val out = ArrayList<KeySpec>()
@@ -176,6 +178,14 @@ object Layouts {
             letters(1, ROW_RIGHT, SPLIT_UNITS)
         } else {
             letters(0, ROW_FULL, FULL_UNITS)
+        }
+        if (!split && !barKeys) {
+            out.addAll(
+                RowBuilder(0, 1f).key("shift", Codes.SHIFT, 1.25f).key("?123", Codes.SYMBOLS, 1.25f).key(",").apply {
+                    if (emojiKey) key("emoji", Codes.EMOJI).key("space", Codes.SPACE, 2f) else key("space", Codes.SPACE, 3f)
+                }.key(".").key("del", Codes.DELETE, 1.25f).key("enter", Codes.ENTER, 1.25f).keys,
+            )
+            return out
         }
         val bottom = if (split) splitBottom(Page.LETTERS, 1f, emojiKey) else fullBottom(Page.LETTERS, 1f, emojiKey)
         for (k in bottom) {
