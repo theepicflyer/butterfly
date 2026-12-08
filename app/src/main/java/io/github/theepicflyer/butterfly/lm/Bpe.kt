@@ -11,14 +11,30 @@ import java.util.regex.Pattern
 class Bpe(tokens: List<String>, merges: List<String>) {
     val vocab: Array<String> = tokens.toTypedArray()
     private val ids = HashMap<String, Int>(tokens.size * 2)
-    private val ranks = HashMap<Long, Int>(merges.size * 2)
-    private val merged = HashMap<Long, Int>(merges.size * 2)
+
+    /**
+     * Merges, an open-addressing table from a pair of ids to its rank (high half) and the id it
+     * becomes (low half). Boxed Long keys in a HashMap made mapping the dictionary at load time
+     * slow on the phone and churned hundreds of MB of garbage.
+     */
+    private val mergeKeys: LongArray
+    private val mergeVals: LongArray
+    private val mergeMask: Int
+
+    /** Symbol id of each byte. */
+    private val byteIds: IntArray
     private val cache = object : LinkedHashMap<String, IntArray>(512, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, IntArray>?) = size > 4096
     }
 
     init {
         for ((i, t) in tokens.withIndex()) ids.putIfAbsent(t, i)
+        byteIds = IntArray(256) { ids[BYTE_TO_CHAR[it].toString()] ?: 0 }
+        var cap = 16
+        while (cap < merges.size * 2) cap *= 2
+        mergeKeys = LongArray(cap) { EMPTY }
+        mergeVals = LongArray(cap)
+        mergeMask = cap - 1
         for ((r, m) in merges.withIndex()) {
             val sp = m.indexOf(' ')
             if (sp <= 0) continue
@@ -26,7 +42,25 @@ class Bpe(tokens: List<String>, merges: List<String>) {
             val b = ids[m.substring(sp + 1)] ?: continue
             val c = ids[m.substring(0, sp) + m.substring(sp + 1)] ?: continue
             val key = pair(a, b)
-            if (ranks.putIfAbsent(key, r) == null) merged[key] = c
+            var i = slot(key)
+            while (mergeKeys[i] != EMPTY && mergeKeys[i] != key) i = (i + 1) and mergeMask
+            if (mergeKeys[i] == key) continue // the first (lowest) rank wins
+            mergeKeys[i] = key
+            mergeVals[i] = (r.toLong() shl 32) or c.toLong()
+        }
+    }
+
+    private fun slot(key: Long): Int = ((key * -0x61c8864680b583ebL) ushr 40).toInt() and mergeMask
+
+    /** Rank (high half) and result (low half) of merging [a] and [b], or -1. */
+    private fun merge(a: Int, b: Int): Long {
+        val key = pair(a, b)
+        var i = slot(key)
+        while (true) {
+            val k = mergeKeys[i]
+            if (k == key) return mergeVals[i]
+            if (k == EMPTY) return -1
+            i = (i + 1) and mergeMask
         }
     }
 
@@ -61,9 +95,22 @@ class Bpe(tokens: List<String>, merges: List<String>) {
         return String(bytes, Charsets.UTF_8)
     }
 
-    private fun encodeRun(run: String, out: ArrayList<Int>) {
+    private fun encodeRun(run: String, out: ArrayList<Int>, fast: Boolean = true) {
+        // A word, with or without one space before it, is one piece (" ?\p{L}+"). Most of what
+        // the keyboard encodes is that, and Android's regex is slow.
+        if (fast && isWord(run)) {
+            encodePiece(run, out)
+            return
+        }
         val m = PATTERN.matcher(run)
         while (m.find()) encodePiece(m.group(), out)
+    }
+
+    /** [encode] without the shortcut for words, for tests. */
+    internal fun encodeByPattern(text: String): IntArray {
+        val out = ArrayList<Int>()
+        encodeRun(text, out, fast = false)
+        return out.toIntArray()
     }
 
     private fun encodePiece(piece: String, out: ArrayList<Int>) {
@@ -72,34 +119,33 @@ class Bpe(tokens: List<String>, merges: List<String>) {
             return
         }
         val bytes = piece.toByteArray(Charsets.UTF_8)
-        var syms = IntArray(bytes.size) { ids[BYTE_TO_CHAR[bytes[it].toInt() and 0xff].toString()] ?: 0 }
+        val syms = IntArray(bytes.size) { byteIds[bytes[it].toInt() and 0xff] }
         var n = syms.size
         while (n > 1) {
-            var best = Int.MAX_VALUE
-            var bestKey = 0L
+            var best = Long.MAX_VALUE
+            var a = 0
+            var b = 0
             for (i in 0 until n - 1) {
-                val r = ranks[pair(syms[i], syms[i + 1])] ?: continue
-                if (r < best) {
-                    best = r
-                    bestKey = pair(syms[i], syms[i + 1])
+                val m = merge(syms[i], syms[i + 1])
+                if (m >= 0 && m < best) {
+                    best = m
+                    a = syms[i]
+                    b = syms[i + 1]
                 }
             }
-            if (best == Int.MAX_VALUE) break
-            val c = merged[bestKey]!!
-            val a = (bestKey ushr 32).toInt()
-            val b = bestKey.toInt()
-            val next = IntArray(n)
+            if (best == Long.MAX_VALUE) break
+            val c = best.toInt()
+            // Merged in place: j never passes i.
             var j = 0
             var i = 0
             while (i < n) {
                 if (i < n - 1 && syms[i] == a && syms[i + 1] == b) {
-                    next[j++] = c
+                    syms[j++] = c
                     i += 2
                 } else {
-                    next[j++] = syms[i++]
+                    syms[j++] = syms[i++]
                 }
             }
-            syms = next
             n = j
         }
         val res = syms.copyOf(n)
@@ -121,6 +167,21 @@ class Bpe(tokens: List<String>, merges: List<String>) {
         )
 
         private fun pair(a: Int, b: Int): Long = (a.toLong() shl 32) or (b.toLong() and 0xffffffffL)
+
+        /** No pair is this: ids aren't negative. */
+        private const val EMPTY = -1L
+
+        /** Letters only, after at most one leading space: what " ?\p{L}+" matches whole. */
+        private fun isWord(s: String): Boolean {
+            var i = if (s.startsWith(' ')) 1 else 0
+            if (i >= s.length) return false
+            while (i < s.length) {
+                val cp = s.codePointAt(i)
+                if (!Character.isLetter(cp)) return false
+                i += Character.charCount(cp)
+            }
+            return true
+        }
 
         /** GPT-2's bytes_to_unicode: printable bytes stand for themselves, the rest move to 256+. */
         private val BYTE_TO_CHAR = CharArray(256)
