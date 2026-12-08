@@ -10,12 +10,13 @@ plugins {
 
 // The language model package. It isn't in the APK: Settings links to this file and imports it
 // after the browser downloads it, and only a file with this SHA-256 is accepted. Unit tests
-// download it to ~/.cache/butterfly-lm and unpack it into build/lm. Built by tools/lm/build_lm.py.
-val lmName = "butterfly-lm-1"
-val lmLabel = "SmolLM2 135M"
-val lmUrl = "https://github.com/theepicflyer/butterfly/releases/download/lm-1/$lmName.zip"
-val lmSha256 = "23167496eda750c57098da33597f552e7d123f8ec2b0ef222dad1d49b6ad2da5"
-val lmBytes = 160_175_155L
+// download it to ~/.cache/butterfly-lm and unpack it into build/lm. Fine-tuned by tools/lm/train_lm.py,
+// packaged by tools/lm/build_lm.py.
+val lmName = "butterfly-lm-2"
+val lmLabel = "SmolLM2 135M, tuned"
+val lmUrl = "https://github.com/theepicflyer/butterfly/releases/download/lm-2/$lmName.zip"
+val lmSha256 = "0104f341794ffcf1fb7be5b155b84b7eb4717835e96e18ad033c67971655ef9e"
+val lmBytes = 168_025_106L
 
 val lmZip = File(System.getProperty("user.home"), ".cache/butterfly-lm/$lmName.zip")
 val lmDir = layout.buildDirectory.dir("lm/$lmName")
@@ -65,8 +66,8 @@ android {
         applicationId = "io.github.theepicflyer.butterfly"
         minSdk = 29
         targetSdk = 36
-        versionCode = 24
-        versionName = "0.13.1"
+        versionCode = 25
+        versionName = "0.14.0"
 
         // ONNX Runtime's native library is the bulk of the APK; the phone is arm64.
         ndk { abiFilters += "arm64-v8a" }
@@ -120,8 +121,9 @@ android {
             System.getProperty("replay")?.let { r -> it.systemProperty("replay", r) }
             System.getProperty("explain")?.let { x -> it.systemProperty("explain", x) }
             it.dependsOn(unpackLm)
-            it.systemProperty("lm.dir", lmDir.get().asFile.path)
-            it.systemProperty("lm.zip", lmZip.path)
+            // -Dlm.dir=/path/to/unpacked/package and -Dlm.zip=... test another model package.
+            it.systemProperty("lm.dir", System.getProperty("lm.dir") ?: lmDir.get().asFile.path)
+            it.systemProperty("lm.zip", System.getProperty("lm.zip") ?: lmZip.path)
         }
     }
 }

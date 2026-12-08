@@ -21,7 +21,8 @@ The package is a zip of:
     merges.txt     BPE merges in rank order ("a b")
     lm.properties  name, layer count, KV heads, head size, BOS id, starts_text
     LICENSE.txt    the model's license (Apache 2.0, as SmolLM2's)
-    README.txt     where the model comes from and what was changed
+    README.txt     where the model comes from (with the fine-tuning data, from the checkpoint's
+                   train_info.json, see train_lm.py) and what was changed
 """
 import argparse
 import hashlib
@@ -123,13 +124,45 @@ QUANT_TEXT = {
 
 README = """Butterfly keyboard language model package
 
-model.onnx is {name}, from https://huggingface.co/{source}, under the Apache License 2.0
-(LICENSE.txt). Changed for the keyboard: exported to ONNX with a key/value cache, giving only
-the log-probabilities of the next token; the embedding table stored in 8 bits per row and
-{quant} (ONNX Runtime MatMulNBits, blocks of 32). tokens.txt and merges.txt are its tokenizer.
+model.onnx is {name}, {origin}
+Changed for the keyboard: exported to ONNX with a key/value cache, giving only the
+log-probabilities of the next token; the embedding table stored in 8 bits per row and {quant}
+(ONNX Runtime MatMulNBits, blocks of 32). tokens.txt and merges.txt are its tokenizer.
 
 Built by tools/lm/build_lm.py in https://github.com/theepicflyer/butterfly.
 """
+
+ORIGIN = "from https://huggingface.co/{base}, under the Apache License 2.0 (LICENSE.txt).\n"
+
+TUNED = """fine-tuned from https://huggingface.co/{base} (Apache License 2.0, LICENSE.txt) by
+tools/lm/train_lm.py on {tokens:.0f} million tokens of short texts, one message each, from:
+{sources}No text from them is included in the package.
+"""
+
+# Fine-tuning data, by prep_data.py's source names.
+CREDITS = {
+    "wildchat": "WildChat-4.8M by Ai2 (huggingface.co/datasets/allenai/WildChat-4.8M), ODC-BY 1.0:\n"
+                "    English user messages to a chatbot",
+    "soda": "SODA by Ai2 (huggingface.co/datasets/allenai/soda), CC BY 4.0: turns of its dialogues",
+    "oasst2": "oasst2 by OpenAssistant (huggingface.co/datasets/OpenAssistant/oasst2), Apache 2.0:\n"
+              "    English user messages",
+    "hh": "hh-rlhf by Anthropic (huggingface.co/datasets/Anthropic/hh-rlhf), MIT: the human turns of\n"
+          "    the helpful-* sets",
+    "taskmaster": "Taskmaster-1/2/3 by Google (github.com/google-research-datasets/Taskmaster), CC BY 4.0:\n"
+                  "    user turns",
+    "fineweb": "FineWeb by Hugging Face (huggingface.co/datasets/HuggingFaceFW/fineweb), ODC-BY 1.0:\n"
+               "    the starts of web pages",
+}
+
+
+def origin(model_dir):
+    """Where the weights come from: a Hugging Face model, or train_lm.py's checkpoint of one."""
+    info = os.path.join(model_dir, "train_info.json")
+    if not os.path.exists(info):
+        return model_dir, ORIGIN.format(base=model_dir)
+    t = json.load(open(info))
+    sources = "".join(f"  - {CREDITS[s]}\n" for s, share in t["mix"].items() if share > 0)
+    return f"{t['base']}, fine-tuned", TUNED.format(base=t["base"], tokens=t["tokens"] / 1e6, sources=sources)
 
 
 def quantize(src, dst, quant):
@@ -173,6 +206,7 @@ def export(model_id, out_zip, quant, name, starts_text=False):
     from transformers import AutoModelForCausalLM, AutoTokenizer
     hf = AutoModelForCausalLM.from_pretrained(model_id, torch_dtype=torch.float32).eval()
     tok = AutoTokenizer.from_pretrained(model_id)
+    source, origin_text = origin(model_id)
     exact = KeyboardLM(hf, embed_int8=False).eval()
     lm = KeyboardLM(hf).eval()
     L, KV, D = lm.n_layers, lm.n_kv, lm.head_dim
@@ -217,7 +251,7 @@ def export(model_id, out_zip, quant, name, starts_text=False):
     props = {
         "name": name, "layers": L, "kv_heads": KV, "head_dim": D, "vocab": n,
         "bos": tok.bos_token_id if tok.bos_token_id is not None else 0, "quant": quant,
-        "source": model_id,
+        "source": source,
     }
     if starts_text:
         props["starts_text"] = "true"
@@ -228,7 +262,7 @@ def export(model_id, out_zip, quant, name, starts_text=False):
         z.writestr("merges.txt", "\n".join(merges) + "\n")
         z.writestr("lm.properties", "".join(f"{k}={v}\n" for k, v in props.items()))
         z.write(os.path.join(os.path.dirname(os.path.abspath(__file__)), "LICENSE-APACHE-2.0.txt"), "LICENSE.txt")
-        z.writestr("README.txt", README.format(name=name, source=model_id, quant=QUANT_TEXT[quant]))
+        z.writestr("README.txt", README.format(name=name, origin=origin_text, quant=QUANT_TEXT[quant]))
     shutil.rmtree(work)
     h = hashlib.sha256(open(out_zip, "rb").read()).hexdigest()
     print(f"wrote {out_zip}: {os.path.getsize(out_zip) / 1e6:.1f} MB, sha256 {h}")

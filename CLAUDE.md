@@ -6,7 +6,7 @@ Two-thumb swipe keyboard (Android IME) for foldables, built for the Pixel 10 Pro
 
 - Work on a branch and open a PR into `main`. Don't push to `main` directly.
 - CI (`.github/workflows/build.yml`) runs on every PR and push to `main`: a `test` job and a `build` job (APK, artifact `butterfly-apk`) in parallel, so a PR can be merged once `test` passes. A new push to a PR cancels its older run.
-- The language model package is a separate release (`lm-1`, not marked latest); see `tools/CLAUDE.md` before publishing another.
+- The language model package is a separate release (`lm-2`, and the older `lm-1`; not marked latest); see `tools/CLAUDE.md` before publishing another.
 - A push to `main` publishes a GitHub release `v<versionName>` with the APK, but only if that tag doesn't exist yet and both jobs passed (`release` job). Bump `versionCode` and `versionName` in `app/build.gradle.kts` in each PR that should ship.
 - Keep `README.md` in sync with features and the settings list. Keep the CLAUDE.md files up to date (see below).
 - Nothing here can run on a real phone. When a change depends on device behavior (window insets, system bars, haptics), say it is untested on device.

@@ -32,10 +32,18 @@ object Lm {
     /** A model package the app accepts. */
     class Model(val name: String, val label: String, val url: String, val sha256: String, val bytes: Long)
 
-    /** Known packages, newest first ("Download" opens the first one's link); set in app/build.gradle.kts. */
+    /**
+     * Known packages, newest first ("Download" opens the first one's link; the newest is set in
+     * app/build.gradle.kts). Older ones stay so an installed one keeps working.
+     */
     val KNOWN = listOf(
         Model(BuildConfig.LM_NAME, BuildConfig.LM_LABEL, BuildConfig.LM_URL, BuildConfig.LM_SHA256, BuildConfig.LM_BYTES),
-    )
+        Model(
+            "butterfly-lm-1", "SmolLM2 135M",
+            "https://github.com/theepicflyer/butterfly/releases/download/lm-1/butterfly-lm-1.zip",
+            "23167496eda750c57098da33597f552e7d123f8ec2b0ef222dad1d49b6ad2da5", 160_175_155L,
+        ),
+    ).distinctBy { it.name }
 
     enum class State { MISSING, LOADING, READY, FAILED, INSTALLING }
 
