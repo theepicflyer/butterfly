@@ -185,9 +185,11 @@ class GestureDecoder(private val lex: Lexicon) {
 
     /**
      * Decodes the strokes of one word. Strokes are in key units with millisecond timestamps.
-     * Returns up to [maxResults] candidates, best first.
+     * Returns up to [maxResults] candidates, best first. [context]: priors for the words that
+     * fit the text before it (see [Lexicon.prior]); the first pass uses them too, so a word
+     * that is rare overall but likely here still reaches the re-ranking.
      */
-    fun decode(strokesIn: List<Stroke>, geo: KeyGeometry, maxResults: Int = 8): List<Result> {
+    fun decode(strokesIn: List<Stroke>, geo: KeyGeometry, maxResults: Int = 8, context: FloatArray? = null): List<Result> {
         ensureTables()
         if (strokesIn.isEmpty() || strokesIn.size > maxStrokes) return emptyList()
         val preps = prepareAll(strokesIn, geo)
@@ -215,7 +217,7 @@ class GestureDecoder(private val lex: Lexicon) {
                 spatial = singleCost(e, p, geo)
             }
             if (spatial >= INF) continue
-            val score = -spatial + params.lmWeight * e.prior
+            val score = -spatial + params.lmWeight * lex.prior(w, context)
 
             if (topN < k) {
                 topIdx[topN] = w
@@ -236,7 +238,7 @@ class GestureDecoder(private val lex: Lexicon) {
             if (multi) {
                 val cost = assignCost(e, preps, geo, withTiming = true)
                 if (cost >= INF) continue
-                score = -cost + params.lmWeight * e.prior
+                score = -cost + params.lmWeight * lex.prior(topIdx[i], context)
             }
             results.add(Result(e, score))
         }

@@ -13,10 +13,12 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import io.github.theepicflyer.butterfly.decoder.GestureSimulator
 import io.github.theepicflyer.butterfly.decoder.KeyGeometry
+import io.github.theepicflyer.butterfly.lm.TestModel
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -24,6 +26,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -578,6 +581,7 @@ class EditingTest {
             val recs = file.readLines().map { JSONObject(it) }
             assertEquals(listOf("the", "kids", "kids", "asleep"), recs.map { it.getString("label") })
             assertTrue(recs.all { it.getString("phrase") == "the kids are asleep" })
+            assertEquals(listOf(0, 1, 1, 3), recs.map { it.getInt("pos") })
             assertEquals(26, recs[0].getJSONArray("keys").length())
             assertTrue(recs[0].getJSONArray("cand").length() >= 1)
             assertEquals("kitchen", recs[3].getJSONArray("cand").getString(0))
@@ -738,6 +742,133 @@ class EditingTest {
         ime.onKey(Codes.SHIFT)
         swipe("world")
         assertEquals("Hi World", text)
+    }
+
+    @Test
+    fun wordsKeepTheirDictionaryCase() {
+        tap("ask")
+        ime.onKey(Codes.SPACE)
+        swipe("claude")
+        swipe("about")
+        swipe("tiktok")
+        assertEquals("Ask Claude about TikTok", text)
+        key('.')
+        // A sentence start doesn't make "iPhone" "IPhone".
+        swipe("iphone")
+        assertEquals("Ask Claude about TikTok. iPhone", text)
+        ime.onKey(Codes.SPACE)
+        ime.onKey(Codes.SHIFT)
+        swipe("iphone")
+        assertEquals("Ask Claude about TikTok. iPhone iPhone", text)
+    }
+
+    @Test
+    fun tappedLowercaseNamesAreCapitalized() {
+        tap("on")
+        ime.onKey(Codes.SPACE)
+        tap("monday")
+        ime.onKey(Codes.SPACE)
+        tap("my")
+        ime.onKey(Codes.SPACE)
+        tap("iphone")
+        ime.onKey(Codes.SPACE)
+        tap("may")
+        ime.onKey(Codes.SPACE)
+        assertEquals("On Monday my iPhone may ", text)
+    }
+
+    @Test
+    fun forgettingRestoresTheDictionaryCase() {
+        val e = Core.lexicon.find("claude")!!
+        assertEquals("Claude", e.baseDisplay)
+        e.display = "CLAUDE"
+        Core.forgetLearned(ime)
+        assertEquals("Claude", e.display)
+        assertEquals("the", Core.lexicon.find("the")!!.display)
+    }
+
+    // ---- language model ----
+
+    /** Installs the model package as "Import…" does (skipped without it) and waits until it is loaded. */
+    private fun installModel() {
+        TestModel.assume()
+        val zip = File(System.getProperty("lm.zip")!!)
+        assertEquals(null, zip.inputStream().use { Lm.install(ime, it) })
+        Lm.load(ime)
+        waitFor { Lm.state == Lm.State.READY }
+    }
+
+    @After
+    fun removeModel() {
+        if (Lm.state == Lm.State.MISSING) return
+        Lm.remove(ime)
+        waitFor { Lm.state == Lm.State.MISSING }
+    }
+
+    /** Runs the main looper until [done], giving the model's thread time to work. */
+    private fun waitFor(done: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 60_000
+        while (!done()) {
+            check(System.currentTimeMillis() < deadline) { "timed out" }
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(5)
+        }
+    }
+
+    /** Lets the model score what the keyboard asked for, and the keyboard show it. */
+    private fun settle() {
+        do {
+            waitFor { Lm.idle }
+            shadowOf(Looper.getMainLooper()).idle()
+        } while (!Lm.idle)
+    }
+
+    /** A swipe whose letters come so close together that their order can't tell "from" from "form". */
+    private fun quickSwipe(word: String) {
+        val sim = GestureSimulator(geo, seed++).apply { posSd = 0.05; timeJitterMs = 0.0; msPerLetter = 5.0 }
+        ime.onGesture(sim.twoThumbs(word), geo)
+    }
+
+    @Test
+    fun modelPicksTheWordThatFitsTheText() {
+        // Without the model, the more common word wins.
+        setField("Please fill out the ")
+        quickSwipe("form")
+        assertEquals("Please fill out the from", text)
+        installModel()
+        setField("Please fill out the ")
+        settle()
+        quickSwipe("form")
+        assertEquals("Please fill out the form", text)
+        setField("I got it ")
+        settle()
+        quickSwipe("form")
+        assertEquals("I got it from", text)
+    }
+
+    @Test
+    fun modelSuggestsNextWords() {
+        val strip = child<SuggestionStrip>()
+        installModel()
+        setField("Please fill out the ")
+        settle()
+        assertTrue(strip.shownSlots().toString(), "form" in strip.shownSlots().map { it.first })
+        // After a sentence too, capitalized; the table of pairs has nothing to go on there.
+        setField("Thanks for coming. ")
+        settle()
+        val next = strip.shownSlots().map { it.first }
+        assertTrue(next.isNotEmpty())
+        assertTrue(next.toString(), next.all { it[0].isUpperCase() })
+        // Not in an empty field: this model doesn't know how messages start.
+        setField("")
+        settle()
+        assertTrue(strip.shownSlots().isEmpty())
+    }
+
+    @Test
+    fun importTakesOnlyTheKnownFile() {
+        assertEquals("Not a Butterfly model file", Lm.install(ime, "not a model".byteInputStream()))
+        assertFalse(Lm.dir(ime).exists())
     }
 
     @Test

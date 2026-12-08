@@ -6,6 +6,7 @@ Two-thumb swipe keyboard (Android IME) for foldables, built for the Pixel 10 Pro
 
 - Work on a branch and open a PR into `main`. Don't push to `main` directly.
 - CI (`.github/workflows/build.yml`) runs on every PR and push to `main`: a `test` job and a `build` job (APK, artifact `butterfly-apk`) in parallel, so a PR can be merged once `test` passes. A new push to a PR cancels its older run.
+- The language model package is a separate release (`lm-1`, not marked latest); see `tools/CLAUDE.md` before publishing another.
 - A push to `main` publishes a GitHub release `v<versionName>` with the APK, but only if that tag doesn't exist yet and both jobs passed (`release` job). Bump `versionCode` and `versionName` in `app/build.gradle.kts` in each PR that should ship.
 - Keep `README.md` in sync with features and the settings list. Keep the CLAUDE.md files up to date (see below).
 - Nothing here can run on a real phone. When a change depends on device behavior (window insets, system bars, haptics), say it is untested on device.
@@ -27,6 +28,7 @@ Dev notes live in CLAUDE.md files next to the code. Read the one for the area yo
 
 - `app/src/main/java/io/github/theepicflyer/butterfly/ime/`: the keyboard service and its views. Notes: `ime/CLAUDE.md`.
 - `app/src/main/java/io/github/theepicflyer/butterfly/decoder/`: swipe and tap decoding. Notes: `decoder/CLAUDE.md`.
+- `app/src/main/java/io/github/theepicflyer/butterfly/lm/`: the optional on-device language model (tokenizer, ONNX runner, word scores). Its package is downloaded by the user, not in the APK; built by `tools/lm/`. Notes: `lm/CLAUDE.md`.
 - `app/src/main/java/io/github/theepicflyer/butterfly/SettingsActivity.kt`: settings screen (Compose, Material 3). The owner wants terse copy: a summary is one short line or none. The setup card shows only until Butterfly is enabled and selected. `Intro.kt` is the animated intro to two-thumb swiping: the real `SuggestionStrip` and `KeyboardView` at unfolded size, offscreen and scaled down, fed scripted multi-touch events (so trails, previews and colors are the keyboard's own), with thumb circles in the trail colors on top. It types one sentence, "Smooth like butter, fly like a butterfly" (the owner's pick over one word per page). Thumbs land off-center and move in curves (Catmull-Rom through the aim points, bowed away from the thumb's base): the owner asked for less perfect swipes than key center to key center. A scripted thumb must never rest alone on a letter for 350 ms, or the long-press popup opens. The owner rejected a flat drawing on a blue panel with gesture tips (hold for symbols, slide space): show the keyboard, focus on two thumbs. One-row is switched only from the suggestion bar, not in settings. The intro sits near the top until finished or skipped (`Prefs.introSeen`), then lives behind "How to swipe" at the bottom. Sliders save on every step so the keyboard, open over "Try it", changes live.
 - `app/src/test/`: Robolectric and decoder tests. Notes: `app/src/test/CLAUDE.md`.
 - `tools/`: dictionary and emoji asset generators. Notes: `tools/CLAUDE.md`.

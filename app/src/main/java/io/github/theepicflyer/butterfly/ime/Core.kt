@@ -145,7 +145,7 @@ object Core {
         io.execute {
             val t = System.currentTimeMillis()
             app.assets.open("words_en.txt").reader().use { lexicon.loadBase(it) }
-            for ((lower, display) in DISPLAY_FIXES) lexicon.find(lower)?.display = display
+            for (display in DISPLAY_FIXES) lexicon.find(display)?.let { it.display = display; it.baseDisplay = display }
             readUserFile(file)
             applyBlocking()
             app.assets.open("bigrams_en.txt").reader().use { nextWords.loadBase(it) }
@@ -157,6 +157,7 @@ object Core {
                 loading = false
                 waiting.forEach { it() }
                 waiting.clear()
+                Lm.load(app)
             }
         }
     }
@@ -237,7 +238,7 @@ object Core {
                     e.blocked = true // entries cannot be removed; hide learned ones
                 } else {
                     e.blocked = false
-                    e.display = DISPLAY_FIXES[e.display.lowercase()] ?: e.display.lowercase()
+                    e.display = e.baseDisplay
                 }
             }
             applyBlocking()
@@ -260,7 +261,7 @@ object Core {
         val sb = StringBuilder()
         for (i in 0 until lexicon.size) {
             val e = lexicon[i]
-            val capitalized = !e.learned && e.display[0].isUpperCase() && DISPLAY_FIXES[e.display.lowercase()] == null
+            val capitalized = !e.learned && e.display != e.baseDisplay
             if (e.learned && e.blocked && !e.userBlocked && e.userCount == 0) continue // forgotten
             if (e.userCount == 0 && !e.learned && !e.userBlocked && !capitalized) continue
             val flags = buildString {
@@ -334,22 +335,21 @@ object Core {
 
     private val DUMMY_GEOMETRY = KeyGeometry(FloatArray(26), FloatArray(26))
 
-    /** The always-capitalized form of [word] ("i" -> "I", "monday" -> "Monday"), or null. */
+    /**
+     * The dictionary's cased form of a lowercase [word] ("i" -> "I", "monday" -> "Monday",
+     * "iphone" -> "iPhone"), or null if it is written lowercase.
+     */
     fun capitalizedForm(word: String): String? {
-        val fixed = DISPLAY_FIXES[word.lowercase()] ?: return null
-        return if (fixed != word && fixed !in NOT_AUTO_FIXED) fixed else null
+        val e = lexicon.find(word)?.takeIf { !it.learned && !it.blocked } ?: return null
+        val fixed = e.baseDisplay
+        return if (fixed != word && fixed.lowercase() == word.lowercase() && fixed !in NOT_AUTO_FIXED) fixed else null
     }
 
-    /** Brand names that are also everyday words, left as typed. */
+    /** Names that are also everyday words ("google it"), left as typed. */
     private val NOT_AUTO_FIXED = setOf("Google", "Android", "Pixel", "OK")
 
-    /** Words that are always capitalized. */
-    private val DISPLAY_FIXES: Map<String, String> = (
-        listOf("I", "I'm", "I'll", "I'd", "I've") +
-            listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday") +
-            listOf("January", "February", "April", "July", "September", "October", "November", "December") +
-            listOf("English", "Google", "Android", "Pixel", "iPhone", "OK")
-        ).associateBy { it.lowercase() }
+    /** Always capitalized, whatever the dictionary file says. The file gives every other word's case. */
+    private val DISPLAY_FIXES = listOf("I", "I'm", "I'll", "I'd", "I've")
 
     /** Kept out of swipe results and corrections unless the user turns the filter off. */
     private val OFFENSIVE = listOf(

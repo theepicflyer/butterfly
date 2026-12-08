@@ -80,6 +80,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import io.github.theepicflyer.butterfly.ime.Core
+import io.github.theepicflyer.butterfly.ime.Lm
 import io.github.theepicflyer.butterfly.ime.Haptics
 import io.github.theepicflyer.butterfly.ime.Prefs
 import io.github.theepicflyer.butterfly.ime.SwipeLog
@@ -93,6 +94,10 @@ class SettingsActivity : ComponentActivity() {
 
     private var setup by mutableStateOf(Setup.OFF)
     private var recordedCount by mutableIntStateOf(0)
+
+    /** Bumped when the language model's state changes, to redraw its group. */
+    private var lmTick by mutableIntStateOf(0)
+    private val lmListener: () -> Unit = { lmTick++ }
     private var recordedBytes by mutableLongStateOf(0L)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -109,6 +114,13 @@ class SettingsActivity : ComponentActivity() {
         super.onResume()
         updateSetup()
         updateRecording()
+        Lm.listeners.add(lmListener)
+        lmTick++
+    }
+
+    override fun onPause() {
+        Lm.listeners.remove(lmListener)
+        super.onPause()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -215,6 +227,7 @@ class SettingsActivity : ComponentActivity() {
                     KeysGroup()
                     FeelGroup()
                     WordsGroup()
+                    ModelGroup()
                     RecordingGroup()
                     if (introSeen) {
                         Group(null) {
@@ -389,6 +402,75 @@ class SettingsActivity : ComponentActivity() {
                         Core.forgetLearned(this)
                         Toast.makeText(this, "Forgotten", Toast.LENGTH_SHORT).show()
                     }) { Text("Forget") }
+                },
+                dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
+            )
+        }
+    }
+
+    /**
+     * The language model. The app can't download (no internet permission), so "Download" opens
+     * the link in the browser and "Import" takes the downloaded file.
+     */
+    @Composable
+    private fun ModelGroup() {
+        @Suppress("UNUSED_VARIABLE") val tick = lmTick // redraw on changes
+        var confirm by remember { mutableStateOf(false) }
+        val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) {
+                Lm.import(this, uri) { err ->
+                    Toast.makeText(this, err ?: "Installed", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        val latest = Lm.KNOWN.first()
+        val installed = Lm.installed
+        val status = when (Lm.state) {
+            Lm.State.MISSING -> "Not installed · ${latest.bytes / 1_000_000} MB"
+            Lm.State.INSTALLING -> "Installing…"
+            Lm.State.LOADING -> "Loading…"
+            Lm.State.READY -> buildString {
+                append(installed?.label ?: "Ready")
+                if (Lm.msPerWord > 0f) append(" · %.0f ms per word".format(Lm.msPerWord)) else append(" · ready")
+            }
+            Lm.State.FAILED -> "Couldn't load: ${Lm.error}"
+        }
+        Group("Language model") {
+            Label("Reads what you typed to pick words")
+            Row(
+                Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    status,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                val busy = Lm.state == Lm.State.INSTALLING || Lm.state == Lm.State.LOADING
+                if (installed != null && Lm.state != Lm.State.INSTALLING) {
+                    TextButton(onClick = { confirm = true }, enabled = !busy) { Text("Remove") }
+                } else {
+                    TextButton(onClick = {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(latest.url)))
+                    }, enabled = !busy) { Text("Download") }
+                    Spacer(Modifier.width(4.dp))
+                    OutlinedButton(onClick = { pick.launch(arrayOf("application/zip", "application/octet-stream")) }, enabled = !busy) {
+                        Text("Import…")
+                    }
+                }
+            }
+            if (installed == null) Hint("Download it in your browser, then import the file.")
+        }
+        if (confirm) {
+            AlertDialog(
+                onDismissRequest = { confirm = false },
+                title = { Text("Remove the language model?") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirm = false
+                        Lm.remove(this)
+                    }) { Text("Remove") }
                 },
                 dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
             )

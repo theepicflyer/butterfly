@@ -25,6 +25,11 @@ object Recordings {
         val split: Boolean,
         /** The top candidate the phone showed. */
         val shown: String,
+        /**
+         * The phrase's words before this one, as the keyboard would have typed them ("The
+         * store"); null when the record has no phrase or the word isn't found in it.
+         */
+        val before: String? = null,
     )
 
     class Loaded(val samples: List<Sample>, val noTarget: Int, val unknown: Int)
@@ -34,6 +39,8 @@ object Recordings {
         var noTarget = 0
         var unknown = 0
         var lineNo = -1
+        var lastPhrase = ""
+        var lastPos = -1
         file.forEachLine { line ->
             lineNo++
             if (line.isBlank()) return@forEachLine
@@ -68,7 +75,26 @@ object Recordings {
                 )
             }
             val shown = o.getJSONArray("cand").optString(0, "")
-            samples.add(Sample(o.optInt("idx", lineNo), strokes, KeyGeometry(cx, cy), target, o.optBoolean("split"), shown))
+            // Where the word is in its phrase: "pos" in newer files; else the next match after
+            // the last labeled word, as phrases are swiped in order.
+            val phrase = o.optString("phrase", "")
+            var before: String? = null
+            if (phrase.isNotEmpty()) {
+                val words = phrase.split(' ')
+                val from = if (phrase == lastPhrase) lastPos + 1 else 0
+                val pos = o.optInt("pos", -1).takeIf { it in words.indices && words[it].equals(target, ignoreCase = true) }
+                    ?: (from until words.size).firstOrNull { words[it].equals(target, ignoreCase = true) }
+                    ?: words.indexOfFirst { it.equals(target, ignoreCase = true) }.takeIf { it >= 0 }
+                if (pos != null) {
+                    before = words.take(pos).mapIndexed { i, w ->
+                        val d = lex.find(w)?.display ?: w
+                        if (i == 0) d.replaceFirstChar { it.uppercaseChar() } else d
+                    }.joinToString(" ")
+                    lastPos = pos
+                }
+                lastPhrase = phrase
+            }
+            samples.add(Sample(o.optInt("idx", lineNo), strokes, KeyGeometry(cx, cy), target, o.optBoolean("split"), shown, before))
         }
         return Loaded(samples, noTarget, unknown)
     }
@@ -80,13 +106,14 @@ object Recordings {
             )
     }
 
-    fun score(dec: GestureDecoder, samples: List<Sample>, maxMisses: Int = 80): Score {
+    /** [context]: priors from the language model for a sample, or null to decode without. */
+    fun score(dec: GestureDecoder, samples: List<Sample>, maxMisses: Int = 80, context: (Sample) -> FloatArray? = { null }): Score {
         var top1 = 0
         var top3 = 0
         var shownOk = 0
         val misses = ArrayList<String>()
         for (s in samples) {
-            val res = dec.decode(s.strokes, s.geo, 3).map { it.entry.display.lowercase() }
+            val res = dec.decode(s.strokes, s.geo, 3, context(s)).map { it.entry.display.lowercase() }
             val rank = res.indexOf(s.target.lowercase())
             if (rank == 0) top1++ else if (misses.size < maxMisses) misses.add("#${s.line} ${s.target} -> $res")
             if (rank in 0..2) top3++
