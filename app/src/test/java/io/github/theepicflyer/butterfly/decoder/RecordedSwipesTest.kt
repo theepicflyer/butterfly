@@ -86,10 +86,10 @@ class RecordedSwipesTest {
         const val MIN_TOP1 = 0.78
 
         /**
-         * With the language model (see [recordedSwipesWithContext]): just below 84.6% of 156
-         * with butterfly-lm-1 (SmolLM2-135M, 8-bit). Its int8 kernels differ a little between
-         * CPUs, hence the margin.
+         * With the language model (see [recordedSwipesWithContext]): just below 85.3% of 156
+         * with butterfly-lm-2 (SmolLM2-135M tuned for messages, 8-bit; lm-1, the stock model, had
+         * 84.6%). Its int8 kernels differ a little between CPUs, hence the margin.
          */
-        const val MIN_TOP1_LM = 0.83
+        const val MIN_TOP1_LM = 0.84
     }
 }

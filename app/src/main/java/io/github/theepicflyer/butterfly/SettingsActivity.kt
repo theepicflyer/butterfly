@@ -435,32 +435,45 @@ class SettingsActivity : ComponentActivity() {
             }
             Lm.State.FAILED -> "Couldn't load: ${Lm.error}"
         }
+        val busy = Lm.state == Lm.State.INSTALLING || Lm.state == Lm.State.LOADING
+        @Composable
+        fun StatusRow(text: String, content: @Composable () -> Unit) = Row(
+            Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            content()
+        }
+        @Composable
+        fun GetButtons() {
+            TextButton(onClick = {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(latest.url)))
+            }, enabled = !busy) { Text("Download") }
+            Spacer(Modifier.width(4.dp))
+            OutlinedButton(onClick = { pick.launch(arrayOf("application/zip", "application/octet-stream")) }, enabled = !busy) {
+                Text("Import…")
+            }
+        }
         Group("Language model") {
             Label("Reads what you typed to pick words")
-            Row(
-                Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    status,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                val busy = Lm.state == Lm.State.INSTALLING || Lm.state == Lm.State.LOADING
+            StatusRow(status) {
                 if (installed != null && Lm.state != Lm.State.INSTALLING) {
                     TextButton(onClick = { confirm = true }, enabled = !busy) { Text("Remove") }
                 } else {
-                    TextButton(onClick = {
-                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(latest.url)))
-                    }, enabled = !busy) { Text("Download") }
-                    Spacer(Modifier.width(4.dp))
-                    OutlinedButton(onClick = { pick.launch(arrayOf("application/zip", "application/octet-stream")) }, enabled = !busy) {
-                        Text("Import…")
-                    }
+                    GetButtons()
                 }
             }
-            if (installed == null) Hint("Download it in your browser, then import the file.")
+            if (installed == null) {
+                Hint("Download it in your browser, then import the file.")
+            } else if (installed.name != latest.name && Lm.state != Lm.State.INSTALLING) {
+                // An older package still works; importing the new one replaces it.
+                StatusRow("Newer: ${latest.label} · ${latest.bytes / 1_000_000} MB") { GetButtons() }
+            }
         }
         if (confirm) {
             AlertDialog(

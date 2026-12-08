@@ -40,9 +40,18 @@ This app bundles files that come from other projects, under their own licenses:
   and third-party notices are in
   app/src/main/resources/META-INF/onnxruntime/ (and in the APK).
 
-Not bundled: the optional language model package (butterfly-lm-1.zip, a
+Not bundled: the optional language model package (butterfly-lm-2.zip, a
 release asset of this repository, downloaded and imported by the user) is
 SmolLM2-135M (https://huggingface.co/HuggingFaceTB/SmolLM2-135M) by Hugging
-Face, under the Apache License 2.0, converted to ONNX and quantized by
-tools/lm/build_lm.py. The package carries its license (LICENSE.txt) and a
-README.txt that says what was changed.
+Face, under the Apache License 2.0, fine-tuned by tools/lm/train_lm.py on text
+from WildChat-4.8M (https://huggingface.co/datasets/allenai/WildChat-4.8M, Ai2,
+ODC-BY 1.0), SODA (https://huggingface.co/datasets/allenai/soda, Ai2, CC BY
+4.0), FineWeb (https://huggingface.co/datasets/HuggingFaceFW/fineweb, Hugging
+Face, ODC-BY 1.0), Taskmaster-1/2/3
+(https://github.com/google-research-datasets/Taskmaster, Google, CC BY 4.0),
+hh-rlhf (https://huggingface.co/datasets/Anthropic/hh-rlhf, Anthropic, MIT) and
+oasst2 (https://huggingface.co/datasets/OpenAssistant/oasst2, OpenAssistant,
+Apache 2.0), then converted to ONNX and quantized by tools/lm/build_lm.py. The
+package carries its license (LICENSE.txt) and a README.txt that says what was
+changed and credits the data. The earlier butterfly-lm-1.zip is the stock
+SmolLM2-135M, converted the same way.

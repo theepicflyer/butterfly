@@ -64,25 +64,25 @@ Tap the arrows at the right end of the suggestion bar to put all the letters in 
 
 ## Settings
 
-Split mode (auto when the screen is at least 600 dp wide, always, or never), one-row height, key height, split width, split edge margin, staggered or aligned split rows, how long both thumbs may be up mid-word, number row, emoji key (off: hold comma for emoji), apostrophe key (split), shift and delete in the suggestion bar (one row), symbol hints, key popup, long-press delay, auto-capitalization (follows each app's sentence-caps setting; also "i" → "I", and tapped names get their usual capitals: "monday" → "Monday", "iphone" → "iPhone"), double-space period, vibration strength (off, light, medium, strong), feeling the swipe as it moves, a double tick when a swiped word is recognized, swipe trails, autocorrect, next-word suggestions, offensive-word filter, word learning, and the language model (download, import, remove). Sliders apply as you drag, so with the keyboard open over the test box you see sizes change live. Words you type twice that aren't in the dictionary are learned; names you capitalize twice stay capitalized.
+Split mode (auto when the screen is at least 600 dp wide, always, or never), one-row height, key height, split width, split edge margin, staggered or aligned split rows, how long both thumbs may be up mid-word, number row, emoji key (off: hold comma for emoji), apostrophe key (split), shift and delete in the suggestion bar (one row), symbol hints, key popup, long-press delay, auto-capitalization (follows each app's sentence-caps setting; also "i" → "I", and tapped names get their usual capitals: "monday" → "Monday", "iphone" → "iPhone"), double-space period, vibration strength (off, light, medium, strong), feeling the swipe as it moves, a double tick when a swiped word is recognized, swipe trails, autocorrect, next-word suggestions, offensive-word filter, word learning, and the language model (download, import, update, remove). Sliders apply as you drag, so with the keyboard open over the test box you see sizes change live. Words you type twice that aren't in the dictionary are learned; names you capitalize twice stay capitalized.
 
 ## Language model
 
-Butterfly can use a small language model that reads the text before the cursor to pick words: which swiped word you meant ("ask Claude", "this clause", "from"/"form"), the order of suggestions and corrections, and the next word. It runs on the phone: [SmolLM2 135M](https://huggingface.co/HuggingFaceTB/SmolLM2-135M), exported to ONNX with 8-bit weights and run by [ONNX Runtime](https://onnxruntime.ai).
+Butterfly can use a small language model that reads the text before the cursor to pick words: which swiped word you meant ("ask Claude", "this clause", "from"/"form"), the order of suggestions and corrections, the next word, and the first word of an empty field. It runs on the phone: [SmolLM2 135M](https://huggingface.co/HuggingFaceTB/SmolLM2-135M), fine-tuned on messages, exported to ONNX with 8-bit weights and run by [ONNX Runtime](https://onnxruntime.ai).
 
-The model (160 MB) isn't in the APK. In settings, under **Language model**, tap **Download**: the browser downloads `butterfly-lm-1.zip` from this repo's `lm-1` release. Then tap **Import…** and pick that file. Butterfly checks its SHA-256 and unpacks it into storage excluded from backups; the download can be deleted afterwards. **Remove** deletes the model. Butterfly itself still has no internet permission.
+The model (168 MB) isn't in the APK. In settings, under **Language model**, tap **Download**: the browser downloads `butterfly-lm-2.zip` from this repo's `lm-2` release. Then tap **Import…** and pick that file. Butterfly checks its SHA-256 and unpacks it into storage excluded from backups; the download can be deleted afterwards. **Remove** deletes the model. Butterfly itself still has no internet permission. The first package, `butterfly-lm-1.zip` (the stock model), still works; with it installed, settings offer the newer one.
 
-How much it helps, top-1 on the same swipes decoded without and with the words before them:
+How much it helps, top-1 on the same swipes decoded without the words before them, with the stock model, and with the tuned one:
 
-| | without | with |
-|---|---|---|
-| Collection phrases, two thumbs, split (simulated) | 93% | 97% |
-| Collection phrases, one finger, folded (simulated) | 87% | 94% |
-| Collection phrases, one row, two thumbs, split (simulated) | 77% | 88% |
-| Collection phrases, one row, one finger, folded (simulated) | 65% | 85% |
-| Collected recordings (156 real swipes) | 79% | 85% |
+| | without | stock | tuned |
+|---|---|---|---|
+| Collection phrases, two thumbs, split (simulated) | 93% | 97% | 98% |
+| Collection phrases, one finger, folded (simulated) | 87% | 94% | 96% |
+| Collection phrases, one row, two thumbs, split (simulated) | 77% | 88% | 91% |
+| Collection phrases, one row, one finger, folded (simulated) | 65% | 85% | 89% |
+| Collected recordings (156 real swipes) | 79% | 85% | 85% |
 
-The model's probability of each word after the text is mixed with the word's frequency (80/20), so words it doesn't expect stay reachable. It is the base model, trained on web text rather than messages: next words lean toward writing, and it isn't asked for the first word of a field (frequency picks that). Scoring the text after each word takes about 5 ms on a desktop CPU, and the model takes about 240 MB of memory while loaded. The ONNX Runtime library makes the APK about 40 MB.
+The model's probability of each word after the text is mixed with the word's frequency (80/20), so words it doesn't expect stay reachable. The stock model knows web pages: after "Let me" it expected "tell", and a message's first word was "The", "Chapter" or "How". Fine-tuning on 27 million tokens of messages (chat turns, dialogues, requests, and some web text so it keeps its general English; see [Credits](#license-and-credits)) moved it to "see" and "check", and to "I", "That", "Yeah" for the first word. On held-out chat messages (Blended Skill Talk) the next word is in its top three 45% of the time, up from 42%. Scoring the text after each word takes about 5 ms on a desktop CPU, and the model takes about 240 MB of memory while loaded. The ONNX Runtime library makes the APK about 40 MB.
 
 ## Privacy and swipe recording
 
@@ -147,11 +147,11 @@ Butterfly is licensed under the [Apache License 2.0](LICENSE). It bundles files 
 - Emoji list: from Unicode's `emoji-test.txt` (Unicode License v3). `tools/build_emoji.py` regenerates it.
 - Next-word pairs: from Peter Norvig's word-pair counts of the Google Web Trillion Word Corpus, as packaged in [wordsegment](https://github.com/grantjenks/python-wordsegment) (Apache 2.0). `tools/build_bigrams.py` regenerates `bigrams_en.txt`.
 - [ONNX Runtime](https://github.com/microsoft/onnxruntime) (MIT), bundled to run the language model.
-- Language model (downloaded separately, not in the APK): [SmolLM2-135M](https://huggingface.co/HuggingFaceTB/SmolLM2-135M) by Hugging Face (Apache 2.0), converted by `tools/lm/build_lm.py`.
+- Language model (downloaded separately, not in the APK): [SmolLM2-135M](https://huggingface.co/HuggingFaceTB/SmolLM2-135M) by Hugging Face (Apache 2.0), fine-tuned by `tools/lm/train_lm.py` on text from [WildChat-4.8M](https://huggingface.co/datasets/allenai/WildChat-4.8M) (Ai2, ODC-BY), [SODA](https://huggingface.co/datasets/allenai/soda) (Ai2, CC BY 4.0), [FineWeb](https://huggingface.co/datasets/HuggingFaceFW/fineweb) (Hugging Face, ODC-BY), [Taskmaster](https://github.com/google-research-datasets/Taskmaster) (Google, CC BY 4.0), [hh-rlhf](https://huggingface.co/datasets/Anthropic/hh-rlhf) (Anthropic, MIT) and [oasst2](https://huggingface.co/datasets/OpenAssistant/oasst2) (OpenAssistant, Apache 2.0), and converted by `tools/lm/build_lm.py`.
 
 ## Known gaps
 
 - Tuned mostly on simulated swipes and two real recordings; more collected test swipes (see above) will help. One-row letters are tuned only on simulated swipes and taps so far; collected one-row swipes are marked `oneRow` in the file.
 - English only. No emoji search, skin tones, GIFs, clipboard or voice typing (long-press space to switch to Gboard for those).
 - No emoji suggestions. Without the language model, next-word suggestions look only at the one word before.
-- The language model is the stock SmolLM2 135M, not tuned to messages yet.
+- The language model learned messages from written dialogues and chatbot prompts, not real texts (no clearly licensed source has those): it likes "Hey, are you okay".

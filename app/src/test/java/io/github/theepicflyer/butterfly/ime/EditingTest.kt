@@ -859,10 +859,12 @@ class EditingTest {
         val next = strip.shownSlots().map { it.first }
         assertTrue(next.isNotEmpty())
         assertTrue(next.toString(), next.all { it[0].isUpperCase() })
-        // Not in an empty field: this model doesn't know how messages start.
+        // In an empty field only from a model that knows how messages start.
         setField("")
         settle()
-        assertTrue(strip.shownSlots().isEmpty())
+        val first = strip.shownSlots().map { it.first }
+        if (Lm.startsText) assertTrue(first.toString(), first.isNotEmpty() && first.all { it[0].isUpperCase() })
+        else assertTrue(first.toString(), first.isEmpty())
     }
 
     @Test

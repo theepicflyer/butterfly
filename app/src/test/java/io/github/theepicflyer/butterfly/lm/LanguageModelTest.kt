@@ -38,7 +38,10 @@ class LanguageModelTest {
             while (common < minOf(prev.size, cur.size) && prev[common] == cur[common]) common++
             assertEquals(t, cur.size - minOf(common, cur.size - 1), m.lastRun)
             assertTrue("$t: ${maxDiff(fresh[i], lp)}", maxDiff(fresh[i], lp) < 0.05f)
-            assertEquals(t, fresh[i].indices.maxBy { fresh[i][it] }, lp.indices.maxBy { lp[it] })
+            // The same top token, unless two are about tied ("See you in" a / the, tuned model).
+            val top = fresh[i].indices.maxBy { fresh[i][it] }
+            val cachedTop = lp.indices.maxBy { lp[it] }
+            assertTrue(t, cachedTop == top || exp(fresh[i][top]) - exp(fresh[i][cachedTop]) < 0.05f)
             prev = cur
         }
         m.next(ids("See you in a bit"))
@@ -50,7 +53,7 @@ class LanguageModelTest {
         val lex = DecoderAccuracyTest.lex
         fun top(text: String, n: Int = 5) = TestModel.top(lex, text, n).also { println("\"$text\" -> $it") }
         assertEquals("you", top("Thank").first())
-        // A base model, not tuned to chat: "Talk to you" gets "about" before "later".
+        // Printed to compare models: the stock one gives "Talk to you" "about" before "later".
         for (t in listOf("Talk to you", "See you", "Let me", "How are")) top(t)
         assertEquals("birthday", top("Happy").first())
         assertTrue(top("I'm going to the").any { it in setOf("store", "gym", "beach", "park", "movies") })
