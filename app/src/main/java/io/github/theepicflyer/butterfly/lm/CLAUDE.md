@@ -4,7 +4,7 @@ Optional (issue #17). Pure Kotlin plus ONNX Runtime, no Android dependencies, so
 
 ## Files
 
-- `Bpe.kt`: SmolLM2's tokenizer (byte-level BPE, GPT-2 pattern; ASCII digits split one by one first; Unicode digits are not, checked against `tokenizers`). `BpeTest` has golden ids from the Python tokenizer: regenerate them with `tokenizers` if the model changes.
+- `Bpe.kt`: SmolLM2's tokenizer (byte-level BPE, GPT-2 pattern; ASCII digits split one by one first; Unicode digits are not, checked against `tokenizers`). `BpeTest` has golden ids from the Python tokenizer: regenerate them with `tokenizers` if the model changes. The pattern spells out Unicode White_Space instead of using `Pattern.UNICODE_CHARACTER_CLASS`: Android's `Pattern` throws "Unsupported flags" for it (JVM tests passed, the phone showed "Couldn't load: l4.a", a `NoClassDefFoundError` for the shrunk `Bpe`). Android's regex is ICU, so JVM tests don't catch such differences; `BpePatternTest` checks the flags.
 - `LanguageModel.kt`: runs the ONNX graph from `tools/lm/build_lm.py` (inputs `input_ids`, `past_k`, `past_v`; outputs the last position's log-softmax and the new cache). Keeps the cache of the last call and reuses the longest common token prefix, so typing one more word runs only its tokens. Not thread-safe; `Lm` calls it from one thread.
 - `WordScores.kt`: next-token log-probabilities to P(word | text) for every lexicon entry, and from that the decoders' priors.
 
