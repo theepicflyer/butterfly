@@ -459,22 +459,37 @@ private class Promo(private val context: Context) {
         }
 
         val w = PANEL_W
+        val back = path(roundRect(w, hingeR).map { (d, y) -> HINGE + d to y })
+        val backQuad = floatArrayOf(HINGE, DEV_TOP, HINGE + w, DEV_TOP, HINGE + w, DEV_BOTTOM, HINGE, DEV_BOTTOM)
+        val coverUp = facing(-sn, cs, w / 2, THICK)
+        val innerUp = !coverUp && facing(sn, -cs, w / 2, 0f)
+        val face = if (coverUp) outline(THICK, DEV_R) else outline(0f, hingeR)
+        // Once open past halfway the halves meet edge to edge, and whatever is under the two
+        // antialiased edges shows through as a line: put the back half's own pixels there.
+        if (innerUp) {
+            c.save()
+            c.translate(-1f, 0f)
+            c.clipPath(back)
+            drawQuad(c, panels.right, backQuad, 1f)
+            c.restore()
+        }
         c.save()
-        c.clipPath(path(roundRect(w, hingeR).map { (d, y) -> HINGE + d to y }))
-        drawQuad(c, panels.right, floatArrayOf(HINGE, DEV_TOP, HINGE + w, DEV_TOP, HINGE + w, DEV_BOTTOM, HINGE, DEV_BOTTOM), 1f)
+        c.clipPath(back)
+        drawQuad(c, panels.right, backQuad, 1f)
         c.restore()
 
-        // The front half is a convex slab, so its outline is the hull of its two faces' outlines.
+        // The front half is a convex slab: its sides are the hull of its two faces' outlines,
+        // less the face drawn on top (so no side color sits under that face's edge).
         fill.color = EDGE
-        c.drawPath(path(hull(outline(0f, hingeR) + outline(THICK, DEV_R))), fill)
+        c.drawPath(path(hull(outline(0f, hingeR) + outline(THICK, DEV_R))).apply { op(path(face), Path.Op.DIFFERENCE) }, fill)
         val light = 0.35f + 0.65f * abs(cs)
-        if (facing(-sn, cs, w / 2, THICK)) {
+        if (coverUp) {
             val q = listOf(pt(0f, THICK, DEV_TOP), pt(w, THICK, DEV_TOP), pt(w, THICK, DEV_BOTTOM), pt(0f, THICK, DEV_BOTTOM))
             drawQuad(c, panels.cover, q.flatMap { listOf(it.first, it.second) }.toFloatArray(), light)
-        } else if (facing(sn, -cs, w / 2, 0f)) {
+        } else if (innerUp) {
             val q = listOf(pt(w, 0f, DEV_TOP), pt(0f, 0f, DEV_TOP), pt(0f, 0f, DEV_BOTTOM), pt(w, 0f, DEV_BOTTOM))
             c.save()
-            c.clipPath(path(outline(0f, hingeR)))
+            c.clipPath(path(face))
             drawQuad(c, panels.left, q.flatMap { listOf(it.first, it.second) }.toFloatArray(), light)
             c.restore()
         }
