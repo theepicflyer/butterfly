@@ -30,6 +30,11 @@ object Recordings {
          * store"); null when the record has no phrase or the word isn't found in it.
          */
         val before: String? = null,
+        /** The app version that recorded it ("app"), if the file says. */
+        val app: String? = null,
+        /** The language model loaded then ("lm"), and whether its scores decoded this word ("ctx"). */
+        val lm: String? = null,
+        val ctx: Boolean = false,
     )
 
     class Loaded(val samples: List<Sample>, val noTarget: Int, val unknown: Int)
@@ -94,7 +99,10 @@ object Recordings {
                 }
                 lastPhrase = phrase
             }
-            samples.add(Sample(o.optInt("idx", lineNo), strokes, KeyGeometry(cx, cy), target, o.optBoolean("split"), shown, before))
+            samples.add(Sample(
+                o.optInt("idx", lineNo), strokes, KeyGeometry(cx, cy), target, o.optBoolean("split"), shown, before,
+                app = o.optString("app").ifEmpty { null }, lm = o.optString("lm").ifEmpty { null }, ctx = o.optBoolean("ctx"),
+            ))
         }
         return Loaded(samples, noTarget, unknown)
     }

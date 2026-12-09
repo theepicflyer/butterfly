@@ -11,6 +11,7 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
 import android.widget.EditText
 import android.widget.LinearLayout
+import io.github.theepicflyer.butterfly.BuildConfig
 import io.github.theepicflyer.butterfly.decoder.GestureSimulator
 import io.github.theepicflyer.butterfly.decoder.KeyGeometry
 import io.github.theepicflyer.butterfly.lm.TestModel
@@ -512,6 +513,8 @@ class EditingTest {
         assertEquals("by", recs[3].getString("retyped"))
         assertEquals(26, recs[0].getJSONArray("keys").length())
         assertTrue(recs[0].getJSONArray("strokes").length() >= 1)
+        assertEquals(BuildConfig.VERSION_NAME, recs[0].getString("app"))
+        assertFalse(recs[0].has("lm")) // no model installed
         ime.getSharedPreferences(Prefs.NAME, 0).edit().putBoolean(Prefs.RECORD_SWIPES, false).commit()
         SwipeLog.delete(ime)
         waitForWrites()
@@ -882,6 +885,29 @@ class EditingTest {
         assertEquals("Please fill out the ", text)
         settle()
         assertTrue(strip.shownSlots().toString(), "form" in strip.shownSlots().map { it.first })
+    }
+
+    @Test
+    fun recordingSaysWhichModelDecodedTheSwipe() {
+        installModel()
+        val file = SwipeLog.file(ime)
+        SwipeLog.delete(ime)
+        waitForWrites()
+        ime.getSharedPreferences(Prefs.NAME, 0).edit().putBoolean(Prefs.RECORD_SWIPES, true).commit()
+        try {
+            setField("Please fill out the ")
+            settle()
+            quickSwipe("form")
+            ime.onFinishInputView(false)
+            waitForWrites()
+            val rec = JSONObject(file.readLines().single())
+            assertEquals(Lm.installed!!.name, rec.getString("lm"))
+            assertTrue(rec.getBoolean("ctx"))
+        } finally {
+            ime.getSharedPreferences(Prefs.NAME, 0).edit().putBoolean(Prefs.RECORD_SWIPES, false).commit()
+            SwipeLog.delete(ime)
+            waitForWrites()
+        }
     }
 
     @Test

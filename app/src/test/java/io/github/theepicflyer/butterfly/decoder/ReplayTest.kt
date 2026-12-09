@@ -35,6 +35,20 @@ class ReplayTest {
             noTarget += loaded.noTarget
         }
         println("replay: ${samples.size} swipes (skipped: $noTarget without a known intended word, $unknown not in the dictionary)")
+        // What the phone showed, by the version and model that decoded it (newer recordings say).
+        val groups = samples.groupBy { s ->
+            val model = when {
+                s.lm == null -> "no model"
+                s.ctx -> "${s.lm}, with its scores"
+                else -> "${s.lm}, scores not used"
+            }
+            "${s.app ?: "app unknown"}, ${if (s.split) "split" else "folded"}, ${if (s.app == null) "model unknown" else model}"
+        }
+        if (groups.size > 1 || samples.any { it.app != null }) {
+            for ((k, g) in groups.entries.sortedBy { it.key }) {
+                println("  on the phone, %s: %.1f%% of %d".format(k, 100.0 * g.count { it.shown.equals(it.target, ignoreCase = true) } / g.size, g.size))
+            }
+        }
         val explain = System.getProperty("explain") ?: ""
         if (explain.isNotBlank()) {
             val dec = GestureDecoder(DecoderAccuracyTest.lex)
