@@ -25,6 +25,7 @@ Plain Android Views (no Compose here). Built in `ButterflyIME.onCreateInputView`
 
 ## Behaviors to keep
 
+- Holding period offers Gboard's 16 symbols in Gboard's places (the owner asked): `; / ( ) # ! , ?` nearest the key, `& % + " - : ' @` above, comma preselected and over the key (`KeySpec.popupFirst`, `Layouts.ALTERNATE_FIRST`). Screenshot: `keyboard-*-period-popup.png`.
 - Holding comma opens emoji unless `Prefs.emojiKey` is on (then it opens settings and the letters page has an emoji key).
 - Private fields (`Privacy`: password variations, or `IME_FLAG_NO_PERSONALIZED_LEARNING`): no learning, no swipe recording, no emoji recents, private theme, icon in the strip, label on the space bar.
 - While swipe recording is on (and the field isn't private) the strip shows a red dot. It is not tappable (the reserved space is too narrow for a good target).

@@ -694,9 +694,14 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             val cellH = m.keyH * 0.85f
             val perRow = minOf(items.size, 8)
             val w = perRow * cellW
-            val left = (k.cx - cellW / 2).coerceIn(2 * density, maxOf(2 * density, width - w - 2 * density))
+            // The preselected character over the key, if the popup fits that way. Letters with
+            // symbol hints off dropped their first item, so their first is 0 either way.
+            val first = if (base === p.key.spec.popup) p.key.spec.popupFirst.coerceIn(0, items.size - 1) else 0
+            val left = (k.cx - cellW * (first % perRow + 0.5f))
+                .coerceIn(2 * density, maxOf(2 * density, width - w - 2 * density))
             p.longFired = true
             popup = Popup(p, items, left, k.top + m.keyH * 0.15f, cellW, cellH, perRow, p.lastX, p.lastY)
+                .also { it.selected = first }
             haptics.longPress()
             invalidateAll()
         }
