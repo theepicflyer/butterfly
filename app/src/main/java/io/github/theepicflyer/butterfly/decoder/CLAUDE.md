@@ -51,3 +51,11 @@ Simulated noisy swipes (`DecoderAccuracyTest`), without the language model:
 | One row, two thumbs, folded, common words | 79% | 89% |
 
 Tapped words on one row are corrected right 97% of the time in simulation (taps aimed within 0.2 key widths). Decoding takes about 3 ms per word on a desktop JVM, two to three times that on one row. Real recordings: see `RecordedSwipesTest` above; with the model, `lm/CLAUDE.md`.
+
+## Everyday recording (Dec 9 2026, 472 swipes, not checked in)
+
+- Exported from the owner's phone ("Record swipes"); it holds their own words, so it stays out of the repo (`~/.cache/butterfly-recordings/` on their machine). Labels come from outcomes (kept or picked, else retyped). Replayed without the words before them (the recording has no text), so the model can't help here; on the phone 76% were kept.
+- Split is the weak spot: 64% top-1 on 212 split swipes against 82% on 258 folded. Many split misses are the same word retried, and many have the right word second or third.
+- `cornerWeight` 1.5 → 1: split 64.2 → 67.9%, folded 82.2 → 82.6%, the collected recordings unchanged (78.8%; with the model 85.3 → 85.9%), the simulator within noise. 0.5 and 0.75 scored like 1.
+- `endpointMargin` 1.0 (from 0.75) added 1–2 points on both recordings but doubled decode time (two thumbs 1.7 → 3.7 ms, one finger 3.4 → 9.2 ms per word on a desktop JVM, and decoding runs on the main thread), so it stayed 0.75.
+- The other knobs (lm, sigma, ew, xw, tscale, lw, cr) each moved it by a point or less.
