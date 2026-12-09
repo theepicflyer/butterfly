@@ -120,6 +120,7 @@ android {
             System.getProperty("grid")?.let { g -> it.systemProperty("grid", g) }
             System.getProperty("replay")?.let { r -> it.systemProperty("replay", r) }
             System.getProperty("explain")?.let { x -> it.systemProperty("explain", x) }
+            System.getProperty("promo")?.let { x -> it.systemProperty("promo", x) }
             it.dependsOn(unpackLm)
             // -Dlm.dir=/path/to/unpacked/package and -Dlm.zip=... test another model package.
             it.systemProperty("lm.dir", System.getProperty("lm.dir") ?: lmDir.get().asFile.path)
