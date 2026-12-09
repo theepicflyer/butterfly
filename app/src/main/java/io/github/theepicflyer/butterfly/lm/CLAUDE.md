@@ -24,6 +24,14 @@ Optional (issue #17). Pure Kotlin plus ONNX Runtime, no Android dependencies, so
 - Results depend slightly on whether tokens run one at a time or together (different int8 kernels): up to about 0.02 in probability. `LanguageModelTest.cacheGivesTheSameAsAFreshRun` allows 0.05.
 - The stock model knows web pages, not messages: after BOS alone it expects "Chapter", "Bob", and "Let me" is followed by "start" before "know". So the keyboard doesn't ask it for a field's first word (`LanguageModel.startsText`, `starts_text` in `lm.properties`, false unless `build_lm.py --starts-text`). lm-2 sets it: after BOS it expects "I" (0.17), "That", "Yeah", "Hey".
 
+## On the phone
+
+Pixel 10 Pro Fold (Tensor G5, 8 cores), 0.14.0 with lm-2, measured over adb (see the root CLAUDE.md):
+- About 28 ms per word (the settings figure: requests that ran 1–4 tokens, model and word scores together), against about 5 ms for the model alone on a desktop core. Well under the time between words.
+- Loading took 3.6 s. It churns about 640 MB of short-lived Java objects (four GCs freed 126, 196, 218 and 98 MB), and the main thread once waited 90 ms on a GC during it.
+- Native heap 25 → 254 MB once loaded, as on desktop; the process was about 390 MB PSS with settings open.
+- `adb shell setprop log.tag.Butterfly DEBUG` (until reboot) logs each request (tokens, tokens run, model ms, word scores ms) and whether a swipe or autocorrection found the scores ready (`Lm.debug`; counts and times, never text). The load time's split (model, word mapping, first run) is always logged.
+
 ## Fine-tuning (lm-2)
 
 Tools and data are in `tools/CLAUDE.md`. Every example is BOS + one message + EOS, as the keyboard reads a field. Measured with `train_lm.py`'s eval (top-3 among one-token dictionary words, BST = Blended Skill Talk, held out, never trained on; SODA's test split is in-domain) and with the Kotlin tests through an exported package.

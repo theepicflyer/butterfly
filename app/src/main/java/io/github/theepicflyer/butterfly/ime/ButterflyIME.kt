@@ -7,9 +7,12 @@ import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.inputmethodservice.InputMethodService
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.text.InputType
+import android.util.Log
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -90,6 +93,18 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
 
     /** (typed, corrected) right after an autocorrection, so delete can undo it. */
     private var undoAutocorrect: Pair<String, String>? = null
+
+    /** Key of the slot whose scores the strip is waiting for ([waitForLm]), if any. */
+    private var lmWaiting: String? = null
+
+    /** A slot the strip stopped waiting for: it shows words without the model until they come. */
+    private var lmGaveUp: String? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val lmGiveUp = Runnable {
+        lmGaveUp = lmWaiting
+        lmWaiting = null
+        updateSuggestions()
+    }
 
     private var shift = SHIFT_OFF
     private var lastShiftTime = 0L
@@ -297,6 +312,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         ) Page.SYMBOLS else Page.LETTERS
         kv.enterIcon = enterIcon()
         updateAutoCaps()
+        strip?.setSuggestions(emptyList()) // not the last field's words while waiting for the model
         updateSuggestions()
     }
 
@@ -304,6 +320,8 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         keyboard?.cancelSession()
         currentInputConnection?.finishComposingText()
         resetWord()
+        stopLmWait()
+        lmGaveUp = null
         Lm.clearCache()
         Core.saveIfDirty()
         SwipeLog.flush()
@@ -537,7 +555,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         val collectPhrase = if (collecting) CollectLog.phrase else null
         val label = if (collectPhrase != null) CollectLog.label else null
         // The word being composed, if any, is committed before this one: the model reads it too.
-        val context = lmResult(afterComposing = true)?.priors
+        val context = lmResult(afterComposing = true, use = "swipe")?.priors
         val results = Core.decoder.decode(strokes, geometry, 8, context)
         if (results.isEmpty()) {
             updateSuggestions()
@@ -891,6 +909,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
     // ---- suggestions ----
 
     override fun onSuggestionPicked(word: String) {
+        if (lmWaiting != null) return // the strip still shows words for before the last change
         val ic = currentInputConnection ?: return
         markEdit()
         undoAutocorrect = null
@@ -961,20 +980,24 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
     private fun updateSuggestions() {
         val st = strip ?: return
         if (!suggestionsAllowed || !Core.ready) {
+            stopLmWait()
             st.setSuggestions(emptyList())
             return
         }
         if (composing.isEmpty() || swipePicked) {
+            if (waitForLm(afterComposing = true)) return
             st.setSuggestions(nextWords(), boldBest = false)
             return
         }
         if (fromGesture) {
+            stopLmWait()
             // Only the alternatives: the swiped word is already in the text.
             val cur = composing.toString()
             st.setSuggestions(candidates.filter { it != cur }, boldBest = false)
             lmResult(afterComposing = true) // have the next word's scores ready
             return
         }
+        if (waitForLm(afterComposing = false)) return
         val typed = composing.toString()
         val context = lmResult(afterComposing = false)?.priors
         val out = LinkedHashSet<String>()
@@ -1057,17 +1080,46 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
 
     /**
      * The language model's scores for the slot (see [lmSlot]) if they are ready. Otherwise they
-     * are asked for, and the suggestions are shown again when they arrive.
+     * are asked for, and the suggestions are shown again when they arrive. [use]: what needs them
+     * now, logged with whether they were ready (see [Lm.debug]).
      */
-    private fun lmResult(afterComposing: Boolean): Lm.Result? {
+    private fun lmResult(afterComposing: Boolean, use: String? = null): Lm.Result? {
         val (text, spaced) = lmSlot(afterComposing) ?: return null
         val key = Lm.key(text, spaced)
-        Lm.cached(key)?.let { return it }
+        val cached = Lm.cached(key)
+        if (use != null && Lm.debug) Log.d(Lm.TAG, "lm: $use, scores ${if (cached != null) "ready" else "not ready"}")
+        cached?.let { return it }
         Lm.request(text, spaced) {
             val now = lmSlot(afterComposing) ?: return@request
             if (Lm.key(now.first, now.second) == key) updateSuggestions()
         }
         return null
+    }
+
+    /**
+     * Whether the strip should keep what it shows until the language model has scored the slot
+     * (see [lmSlot]): showing words without the model and then with it made them flash. Asks for
+     * the scores; [updateSuggestions] runs again when they arrive, or after [LM_WAIT_MS].
+     */
+    private fun waitForLm(afterComposing: Boolean): Boolean {
+        val slot = lmSlot(afterComposing)
+        val key = slot?.let { Lm.key(it.first, it.second) }
+        if (key == null || key == lmGaveUp || Lm.cached(key) != null) {
+            stopLmWait()
+            return false
+        }
+        lmResult(afterComposing)
+        if (key != lmWaiting) {
+            lmWaiting = key
+            mainHandler.removeCallbacks(lmGiveUp)
+            mainHandler.postDelayed(lmGiveUp, LM_WAIT_MS)
+        }
+        return true
+    }
+
+    private fun stopLmWait() {
+        lmWaiting = null
+        mainHandler.removeCallbacks(lmGiveUp)
     }
 
     /**
@@ -1136,7 +1188,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
     /** Commits the composing word (optionally autocorrected) and returns what was committed. */
     private fun commitWord(ic: InputConnection, autocorrect: Boolean): String {
         val typed = composing.toString()
-        val word = (if (autocorrect && !fromGesture) autocorrection(typed) else null) ?: typed
+        val word = (if (autocorrect && !fromGesture) autocorrection(typed, lmResult(afterComposing = false, use = "autocorrect")?.priors) else null) ?: typed
         ic.commitText(word, 1)
         if (word != typed) flashCorrection(ic, typed, word)
         if (recording && !fromGesture) SwipeLog.typed(word)
@@ -1250,6 +1302,9 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         private const val LM_CHARS = 400
         private const val LM_KEEP = 256
         private const val LM_STEP = 128
+
+        /** Longest the strip waits for the language model before showing words without it. */
+        private const val LM_WAIT_MS = 300L
 
         /** Typed right after a word without the space it would otherwise get. */
         private const val ATTACHED = ".,!?;:)]}>%'\"’”…-–—_/\\"

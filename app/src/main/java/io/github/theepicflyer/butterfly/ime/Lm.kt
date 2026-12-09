@@ -25,7 +25,7 @@ import java.util.zip.ZipInputStream
  * the link) and imported from the file; only files whose SHA-256 is listed in [KNOWN] are taken.
  */
 object Lm {
-    private const val TAG = "Butterfly"
+    const val TAG = "Butterfly"
     private const val DIR = "lm"
     private const val INSTALLED = "installed.txt"
 
@@ -74,6 +74,13 @@ object Lm {
     @Volatile
     var loadMs = 0L
         private set
+
+    /**
+     * Whether to log timings (counts and times, never text), for measuring on a phone:
+     * `adb shell setprop log.tag.Butterfly DEBUG`.
+     */
+    val debug: Boolean
+        get() = Log.isLoggable(TAG, Log.DEBUG)
 
     /** Called on the main thread when [state] or the numbers change. */
     val listeners = CopyOnWriteArrayList<() -> Unit>()
@@ -145,13 +152,20 @@ object Lm {
             val m = model ?: continue
             val s = scores ?: continue
             try {
-                val t = SystemClock.elapsedRealtime()
+                val t = SystemClock.elapsedRealtimeNanos()
                 val ids = intArrayOf(m.bos) + m.bpe.encode(r.text)
                 val lp = m.next(ids)
+                val run = m.lastRun
+                val tModel = SystemClock.elapsedRealtimeNanos()
                 val probs = s.probabilities(lp, r.spaced, r.words)
                 val priors = s.priors(probs, r.spaced)
-                val ms = SystemClock.elapsedRealtime() - t
-                val run = m.lastRun
+                val tEnd = SystemClock.elapsedRealtimeNanos()
+                val ms = (tEnd - t) / 1_000_000
+                if (debug) {
+                    Log.d(TAG, "lm: %d tokens, ran %d, model %.1f ms, words %.1f ms".format(
+                        ids.size, run, (tModel - t) / 1e6, (tEnd - tModel) / 1e6,
+                    ))
+                }
                 val result = Result(r.key, probs, priors)
                 main.post {
                     results[r.key] = result
@@ -188,13 +202,17 @@ object Lm {
                 val t = SystemClock.elapsedRealtime()
                 model?.close()
                 val m = LanguageModel.load(dir)
+                val tModel = SystemClock.elapsedRealtime()
                 val s = WordScores(Core.lexicon, m.bpe)
+                val tWords = SystemClock.elapsedRealtime()
                 m.next(intArrayOf(m.bos)) // warm up
                 model = m
                 scores = s
                 startsText = m.startsText
-                loadMs = SystemClock.elapsedRealtime() - t
-                Log.i(TAG, "language model ${known.label} loaded in $loadMs ms")
+                val now = SystemClock.elapsedRealtime()
+                loadMs = now - t
+                Log.i(TAG, "language model ${known.label} loaded in $loadMs ms " +
+                    "(model ${tModel - t}, words ${tWords - tModel}, first run ${now - tWords})")
                 post(State.READY, null, known)
             } catch (e: Throwable) {
                 Log.w(TAG, "could not load the language model", e)
