@@ -8,7 +8,7 @@ Two-thumb swipe keyboard (Android IME) for foldables, built for the Pixel 10 Pro
 - CI (`.github/workflows/build.yml`) runs on every PR and push to `main`: a `test` job and a `build` job (APK, artifact `butterfly-apk`) in parallel, so a PR can be merged once `test` passes. A new push to a PR cancels its older run.
 - The language model package is a separate release (`lm-2`, and the older `lm-1`; not marked latest); see `tools/CLAUDE.md` before publishing another.
 - A push to `main` publishes a GitHub release `v<versionName>` with the APK, but only if that tag doesn't exist yet and both jobs passed (`release` job). Bump `versionCode` and `versionName` in `app/build.gradle.kts` in each PR that should ship.
-- `README.md` is a short landing page: pitch, demo video, features, install, privacy, how it's built, credits. The owner wants it promotional and brief, with no usage details or settings list (those are in the app). Keep its feature and privacy claims true when behavior changes. Keep the CLAUDE.md files up to date (see below).
+- `README.md` is a short landing page: pitch, demo video, features, install, privacy, how it's built, credits. The owner wants it promotional and brief, with no usage details or settings list (those are in the app): one short sentence per feature or privacy bullet, nothing stuffed in. Keep its feature and privacy claims true when behavior changes. Keep the CLAUDE.md files up to date (see below).
 - Sessions usually can't reach a real phone. When the owner connects theirs over wireless adb, see "On the phone" below. Otherwise, when a change depends on device behavior (window insets, system bars, haptics), say it is untested on device.
 
 ## Build and test
