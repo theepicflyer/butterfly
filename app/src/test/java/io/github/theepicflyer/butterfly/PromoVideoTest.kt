@@ -86,7 +86,6 @@ private const val FADE_IN = 400f
 private const val FADE_OUT = 600f
 
 private const val COVER_W = 1080
-private const val COVER_H = 2424
 private const val INNER_W = 2076
 private const val INNER_H = 2152
 
@@ -101,7 +100,10 @@ private const val DEV_R = 46f
 private const val SCREEN_R = 30f
 private const val SCREEN_H = DEV_BOTTOM - DEV_TOP - 2 * BEZEL
 private const val INNER_SCALE = 2 * (PANEL_W - BEZEL) / INNER_W
-private const val COVER_SCALE = SCREEN_H / COVER_H
+private const val COVER_SCALE = (PANEL_W - 2 * BEZEL) / COVER_W
+
+/** The cover screen's height that leaves the same bezel all round (the real one is 2364). */
+private val COVER_H = (SCREEN_H / COVER_SCALE).roundToInt()
 private const val THICK = 12f
 private const val DEPTH = 3600f
 
@@ -389,7 +391,7 @@ private class Promo(private val context: Context) {
 
     private fun drawFolded(c: Canvas, ms: Float) {
         body(c, HINGE, HINGE + PANEL_W)
-        screen(c, HINGE + (PANEL_W - COVER_W * COVER_SCALE) / 2, COVER_SCALE, COVER_W, COVER_H) {
+        screen(c, HINGE + BEZEL, COVER_SCALE, COVER_W, COVER_H) {
             drawApp(it, COVER_W.toFloat(), COVER_H.toFloat(), ms, keysOf(folded, ms), inner = false)
         }
     }
@@ -428,7 +430,8 @@ private class Promo(private val context: Context) {
 
     /**
      * The front half swings open about the hinge like a book cover: the cover screen turns away,
-     * then the left half of the inner screen turns in, while the camera pulls back.
+     * then the left half of the inner screen turns in, while the camera pulls back. The corners at
+     * the hinge go from round (folded) to square (open).
      */
     private fun drawUnfolding(c: Canvas, p: Float) {
         val e = STANDARD(p)
@@ -437,37 +440,66 @@ private class Promo(private val context: Context) {
         val theta = PI.toFloat() * e
         val cs = cos(theta)
         val sn = sin(theta)
+        val hingeR = DEV_R * (1f - e)
         shadow(c, HINGE + min(0f, PANEL_W * cs), HINGE + PANEL_W)
 
-        // A point on the front half: [d] from the hinge, [e] up from its inner face.
-        fun pt(d: Float, e: Float, y: Float, out: FloatArray, i: Int) {
-            val x = HINGE + d * cs - e * sn
-            val z = d * sn + e * cs
+        // A point on the front half: [d] from the hinge, [h] up from its inner face.
+        fun pt(d: Float, h: Float, y: Float): Pair<Float, Float> {
+            val x = HINGE + d * cs - h * sn
+            val z = d * sn + h * cs
             val k = DEPTH / (DEPTH - z)
-            out[i] = cam.x + (x - cam.x) * k
-            out[i + 1] = cam.y + (y - cam.y) * k
+            return cam.x + (x - cam.x) * k to cam.y + (y - cam.y) * k
         }
-
-        fun facing(nx: Float, nz: Float, d: Float, e: Float): Boolean {
-            val x = HINGE + d * cs - e * sn
-            val z = d * sn + e * cs
+        fun outline(h: Float, r: Float) = roundRect(PANEL_W, r).map { (d, y) -> pt(d, h, y) }
+        // Whether the face through ([d], [h]) with normal ([nx], [nz]) faces the camera.
+        fun facing(nx: Float, nz: Float, d: Float, h: Float): Boolean {
+            val x = HINGE + d * cs - h * sn
+            val z = d * sn + h * cs
             return nx * (cam.x - x) + nz * (DEPTH - z) > 0f
         }
+
         val w = PANEL_W
-        val q = FloatArray(8)
+        c.save()
+        c.clipPath(path(roundRect(w, hingeR).map { (d, y) -> HINGE + d to y }))
         drawQuad(c, panels.right, floatArrayOf(HINGE, DEV_TOP, HINGE + w, DEV_TOP, HINGE + w, DEV_BOTTOM, HINGE, DEV_BOTTOM), 1f)
-        if (facing(cs, sn, w, THICK / 2)) {
-            pt(w, THICK, DEV_TOP, q, 0); pt(w, 0f, DEV_TOP, q, 2); pt(w, 0f, DEV_BOTTOM, q, 4); pt(w, THICK, DEV_BOTTOM, q, 6)
-            fill.color = EDGE
-            c.drawPath(Path().apply { moveTo(q[0], q[1]); lineTo(q[2], q[3]); lineTo(q[4], q[5]); lineTo(q[6], q[7]); close() }, fill)
-        }
+        c.restore()
+
+        // The front half is a convex slab, so its outline is the hull of its two faces' outlines.
+        fill.color = EDGE
+        c.drawPath(path(hull(outline(0f, hingeR) + outline(THICK, DEV_R))), fill)
+        val light = 0.35f + 0.65f * abs(cs)
         if (facing(-sn, cs, w / 2, THICK)) {
-            pt(0f, THICK, DEV_TOP, q, 0); pt(w, THICK, DEV_TOP, q, 2); pt(w, THICK, DEV_BOTTOM, q, 4); pt(0f, THICK, DEV_BOTTOM, q, 6)
-            drawQuad(c, panels.cover, q, 0.35f + 0.65f * abs(cs))
+            val q = listOf(pt(0f, THICK, DEV_TOP), pt(w, THICK, DEV_TOP), pt(w, THICK, DEV_BOTTOM), pt(0f, THICK, DEV_BOTTOM))
+            drawQuad(c, panels.cover, q.flatMap { listOf(it.first, it.second) }.toFloatArray(), light)
         } else if (facing(sn, -cs, w / 2, 0f)) {
-            pt(w, 0f, DEV_TOP, q, 0); pt(0f, 0f, DEV_TOP, q, 2); pt(0f, 0f, DEV_BOTTOM, q, 4); pt(w, 0f, DEV_BOTTOM, q, 6)
-            drawQuad(c, panels.left, q, 0.35f + 0.65f * abs(cs))
+            val q = listOf(pt(w, 0f, DEV_TOP), pt(0f, 0f, DEV_TOP), pt(0f, 0f, DEV_BOTTOM), pt(w, 0f, DEV_BOTTOM))
+            c.save()
+            c.clipPath(path(outline(0f, hingeR)))
+            drawQuad(c, panels.left, q.flatMap { listOf(it.first, it.second) }.toFloatArray(), light)
+            c.restore()
         }
+    }
+
+    /** A panel's outline as (distance from the hinge, y): corners of [hingeR] at the hinge, [DEV_R] at the outer edge. */
+    private fun roundRect(w: Float, hingeR: Float): List<Pair<Float, Float>> {
+        val out = ArrayList<Pair<Float, Float>>()
+        fun corner(cx: Float, cy: Float, r: Float, from: Float) {
+            for (i in 0..8) {
+                val a = from + PI.toFloat() / 2 * i / 8
+                out += cx + r * cos(a) to cy + r * sin(a)
+            }
+        }
+        val pi = PI.toFloat()
+        corner(hingeR, DEV_TOP + hingeR, hingeR, pi)
+        corner(w - DEV_R, DEV_TOP + DEV_R, DEV_R, 1.5f * pi)
+        corner(w - DEV_R, DEV_BOTTOM - DEV_R, DEV_R, 0f)
+        corner(hingeR, DEV_BOTTOM - hingeR, hingeR, 0.5f * pi)
+        return out
+    }
+
+    private fun path(points: List<Pair<Float, Float>>) = Path().apply {
+        points.forEachIndexed { i, (x, y) -> if (i == 0) moveTo(x, y) else lineTo(x, y) }
+        close()
     }
 
     /** [bmp] mapped onto the quad [q] (top left, top right, bottom right, bottom left), at [light]. */
@@ -983,4 +1015,22 @@ private fun noise(seed: Int): Float {
     x *= -0x3d4d51cb
     x = x xor (x ushr 16)
     return (x and 0xFFFF) / 32767.5f - 1f
+}
+
+/** Convex hull (Andrew's monotone chain). */
+private fun hull(points: List<Pair<Float, Float>>): List<Pair<Float, Float>> {
+    val ps = points.sortedWith(compareBy({ it.first }, { it.second }))
+    fun cross(o: Pair<Float, Float>, a: Pair<Float, Float>, b: Pair<Float, Float>) =
+        (a.first - o.first) * (b.second - o.second) - (a.second - o.second) * (b.first - o.first)
+    val lower = ArrayList<Pair<Float, Float>>()
+    for (p in ps) {
+        while (lower.size >= 2 && cross(lower[lower.size - 2], lower.last(), p) <= 0f) lower.removeAt(lower.size - 1)
+        lower += p
+    }
+    val upper = ArrayList<Pair<Float, Float>>()
+    for (p in ps.asReversed()) {
+        while (upper.size >= 2 && cross(upper[upper.size - 2], upper.last(), p) <= 0f) upper.removeAt(upper.size - 1)
+        upper += p
+    }
+    return lower.dropLast(1) + upper.dropLast(1)
 }
