@@ -4,7 +4,7 @@ Optional (issue #17). Pure Kotlin plus ONNX Runtime, no Android dependencies, so
 
 ## Files
 
-- `Bpe.kt`: SmolLM2's tokenizer (byte-level BPE, GPT-2 pattern; ASCII digits split one by one first; Unicode digits are not, checked against `tokenizers`). `BpeTest` has golden ids from the Python tokenizer: regenerate them with `tokenizers` if the model changes. The pattern spells out Unicode White_Space instead of using `Pattern.UNICODE_CHARACTER_CLASS`: Android's `Pattern` throws "Unsupported flags" for it (JVM tests passed, the phone showed "Couldn't load: l4.a", a `NoClassDefFoundError` for the shrunk `Bpe`). Android's regex is ICU, so JVM tests don't catch such differences; `BpePatternTest` checks the flags.
+- `Bpe.kt`: SmolLM2's tokenizer (byte-level BPE, GPT-2 pattern; ASCII digits split one by one first; Unicode digits are not, checked against `tokenizers`). `BpeTest` has golden ids from the Python tokenizer: regenerate them with `tokenizers` if the model changes. The pattern spells out Unicode White_Space instead of using `Pattern.UNICODE_CHARACTER_CLASS`: Android's `Pattern` throws "Unsupported flags" for it (JVM tests passed, the phone showed "Couldn't load: l4.a", a `NoClassDefFoundError` for the shrunk `Bpe`). Android's regex is ICU, so JVM tests don't catch such differences; `BpePatternTest` checks the flags. Merges are an open-addressing table of primitive longs, and a plain word (letters after at most one space) skips the regex: mapping the dictionary at load took 2.7 s on the phone with boxed `HashMap<Long, Int>` lookups and the regex, now under 0.4 s. `BpeWordsTest` checks every dictionary spelling against plain BPE.
 - `LanguageModel.kt`: runs the ONNX graph from `tools/lm/build_lm.py` (inputs `input_ids`, `past_k`, `past_v`; outputs the last position's log-softmax and the new cache). Keeps the cache of the last call and reuses the longest common token prefix, so typing one more word runs only its tokens. Not thread-safe; `Lm` calls it from one thread.
 - `WordScores.kt`: next-token log-probabilities to P(word | text) for every lexicon entry, and from that the decoders' priors.
 
@@ -26,9 +26,12 @@ Optional (issue #17). Pure Kotlin plus ONNX Runtime, no Android dependencies, so
 
 ## On the phone
 
-Pixel 10 Pro Fold (Tensor G5, 8 cores), 0.14.0 with lm-2, measured over adb (see the root CLAUDE.md):
-- About 28 ms per word (the settings figure: requests that ran 1–4 tokens, model and word scores together), against about 5 ms for the model alone on a desktop core. Well under the time between words.
-- Loading took 3.6 s. It churns about 640 MB of short-lived Java objects (four GCs freed 126, 196, 218 and 98 MB), and the main thread once waited 90 ms on a GC during it.
+Pixel 10 Pro Fold (Tensor G5, 8 cores) with lm-2, measured over adb (see the root CLAUDE.md):
+- About 30 ms per word while typing (the settings figure: requests that ran 1–4 tokens; the model 29 ms median, word scores 3 ms), against about 5 ms for the model alone on a desktop core. No swipe or autocorrection in a first session went without the scores.
+- Loading took 3.6 s in 0.14.0 (model 0.8 s, mapping the dictionary 2.7 s, first run 20 ms) and churned about 640 MB of short-lived Java objects; the main thread once waited 90 ms on a GC. Since the `Bpe` change about 1.05 s (0.65, 0.37, 0.015).
+- `LmBench` (`adb shell setprop log.tag.Butterfly VERBOSE`; runs before each load, about 40 s, on a fixed sentence): one more token takes 14.5 ms back to back on one thread. With 400 ms idle before each step, as between words, it takes 28–35 ms whatever the threads (1–4), nice (0 or 10) or an ADPF hint session (28 vs 35 ms on one thread, one run each): the clocks come down between words. Two threads stay (better at reading many tokens at once).
+- Where a step goes (ONNX Runtime's profiler, one thread): 14.2 ms in kernels, of which MatMulNBits 9.3 ms (8-bit weights, about 134 MB read per token: memory-bound), the KV cache's Concat 1 ms, the rest small ops; about 7 ms outside kernels with profiling on. Fewer bytes (4-bit weights) is the lever, at the accuracy cost measured below.
+- NPU (Tensor TPU): only through LiteRT with a model compiled ahead of time by the Google Tensor SDK (beta in Dec 2026; on-device compilation is refused for third-party apps, LiteRT issue 11251), so the model would need converting to LiteRT and compiling per chip, and only Gemma builds are reported running. Not tried: one-token steps are memory-bound and already well under the time between words. Worth a look only for a bigger model.
 - Native heap 25 → 254 MB once loaded, as on desktop; the process was about 390 MB PSS with settings open.
 - `adb shell setprop log.tag.Butterfly DEBUG` (until reboot) logs each request (tokens, tokens run, model ms, word scores ms) and whether a swipe or autocorrection found the scores ready (`Lm.debug`; counts and times, never text). The load time's split (model, word mapping, first run) is always logged.
 
