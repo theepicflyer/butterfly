@@ -300,6 +300,26 @@ class KeyboardViewTest {
     }
 
     @Test
+    fun holdingPeriodOffersGboardsSymbols() {
+        val rec = Recorder()
+        val kv = keyboard(2076, rec)
+        val touch = Touch(kv)
+        val looper = shadowOf(Looper.getMainLooper())
+        val dot = kv.keyFor('.'.code)!!
+        assertEquals("; / ( ) # ! , ? & % + \" - : ' @".split(' '), dot.spec.popup)
+        touch.press(0, dot.cx, dot.cy, 1000)
+        looper.idleFor(Duration.ofMillis(400))
+        touch.release(0, 1400)
+        assertEquals(listOf(","), rec.texts)
+
+        touch.press(0, dot.cx, dot.cy, 2000)
+        looper.idleFor(Duration.ofMillis(400))
+        touch.slide(0, dot.cx + (dot.right - dot.left), dot.cy, 2400, 2480) // one cell right
+        touch.release(0, 2500)
+        assertEquals(listOf(",", "?"), rec.texts)
+    }
+
+    @Test
     fun holdingAOneRowLetterOpensNothing() {
         // No symbol (there's no hint to show it) and no accents: the letter is typed as a tap.
         val rec = Recorder()
@@ -1009,6 +1029,16 @@ class KeyboardViewTest {
             File(out, "keyboard-$name-popup.png").outputStream().use { bmp2.compress(Bitmap.CompressFormat.PNG, 100, it) }
             touch.release(1, 3450)
             touch.release(0, 3460)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
+
+            // Holding period (Gboard's symbols, comma preselected).
+            val dot = kv.keyFor('.'.code)!!
+            touch.press(0, dot.cx, dot.cy, 4000)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400))
+            val bmpDot = Bitmap.createBitmap(width, root.measuredHeight, Bitmap.Config.ARGB_8888)
+            root.draw(Canvas(bmpDot))
+            File(out, "keyboard-$name-period-popup.png").outputStream().use { bmpDot.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            touch.release(0, 4450)
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
 
             // One-letter shift, caps lock with a Send field, then the symbols page with a Search field.

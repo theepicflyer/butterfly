@@ -29,8 +29,11 @@ class KeySpec(val label: String, val code: Int, val half: Int, val x: Float, val
     /** Small label in the corner: what a long press types first. */
     var hint: String? = null
 
-    /** Characters offered by a long press, first one preselected. */
+    /** Characters offered by a long press, row by row from the one nearest the key. */
     var popup: List<String> = emptyList()
+
+    /** Index in [popup] of the preselected character, placed over the key when there is room. */
+    var popupFirst: Int = 0
 
     /**
      * On the one-row layout, letters of one QWERTY column (q a z, w s x, ...) share a group: a
@@ -129,6 +132,7 @@ object Layouts {
                 k.popup = listOfNotNull(hint) + (ACCENTS[c]?.split(' ') ?: emptyList())
             } else if (k.isChar) {
                 k.popup = ALTERNATES[k.label]?.split(' ') ?: emptyList()
+                k.popupFirst = ALTERNATE_FIRST[k.label] ?: 0
                 if (k.label == "'") k.hint = "\""
                 if (k.label == "," && !emojiKey) k.hint = EMOJI_HINT
             }
@@ -334,9 +338,13 @@ object Layouts {
         'z' to "ž ź ż",
     )
 
-    /** Long-press characters for punctuation, digits and symbols, keyed by key label. */
+    /**
+     * Long-press characters for punctuation, digits and symbols, keyed by key label. Rows hold 8;
+     * period's are Gboard's, in Gboard's places (the owner asked): the row nearest the key, then
+     * the one above, with comma preselected ([ALTERNATE_FIRST]).
+     */
     val ALTERNATES: Map<String, String> = mapOf(
-        "." to "? ! , ' \" : ; - / @ & # ( ) % + = … *",
+        "." to "; / ( ) # ! , ? & % + \" - : ' @",
         "'" to "\" ‘ ’ “ ” ‚ „ `",
         "1" to "¹ ½ ⅓ ¼ ⅛", "2" to "² ⅔", "3" to "³ ¾ ⅜", "4" to "⁴", "5" to "⅝",
         "7" to "⅞", "0" to "ⁿ ∅",
@@ -345,6 +353,9 @@ object Layouts {
         "=" to "≠ ≈ ∞", "/" to "\\", "&" to "§", "#" to "№", "•" to "♣ ♠ ♪ ♥ ♦",
         "^" to "← ↑ ↓ →", "°" to "′ ″", "<" to "≤ « ‹", ">" to "≥ » ›", "€" to "£ $ ¥ ¢",
     )
+
+    /** Preselected long-press character other than the first, by key label: see [KeySpec.popupFirst]. */
+    val ALTERNATE_FIRST: Map<String, Int> = mapOf("." to 6)
 }
 
 /** A key placed in view pixels. */
