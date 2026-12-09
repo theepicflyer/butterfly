@@ -53,7 +53,7 @@ class GestureDecoder(private val lex: Lexicon) {
          * Weight on sharp turns in the path that the word has no key near. Catches retracing a
          * straight line, e.g. E -> R -> E in "there", which plain path distance barely notices.
          */
-        var cornerWeight = 1.5f
+        var cornerWeight = 1f
 
         /** Weight of the word-frequency prior. */
         var lmWeight = 1.1f

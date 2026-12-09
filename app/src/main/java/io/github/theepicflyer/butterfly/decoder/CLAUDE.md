@@ -35,3 +35,11 @@ Pure Kotlin, no Android dependencies, so it runs fast in JVM unit tests. Coordin
 - Timing is sloppy: a tap can land 40+ ms after the other thumb finished all its letters ("chou": C tapped after H-O-U). Keep the hard order check loose (`orderSlackMs` 400); the soft timing penalty does the ranking.
 - Drift: a thumb rests on its last letter, then slides 0.5-2.5 keys toward the next letter before lifting, because the other thumb typed it ("of", "box", "per"). `driftCuts` offers the stroke cut at its last rest. Without restrictions this stole real final letters ("seems" -> "seem", "they" -> "the"), so a cut costs `driftFixed` + `driftWeight` per dropped key and is only allowed when the tail heads toward the next letter and another stroke types it. Trying the last 3 rests instead of 1 cost 0.6% on the simulator and fixed nothing real.
 - Most remaining misses have letters missing from the strokes entirely (a thumb never reached the key), which no model can fix.
+
+## Everyday recording (Dec 9 2026, 472 swipes, not checked in)
+
+- Exported from the owner's phone ("Record swipes"); it holds their own words, so it stays out of the repo (`~/.cache/butterfly-recordings/` on their machine). Labels come from outcomes (kept or picked, else retyped). Replayed without the words before them (the recording has no text), so the model can't help here; on the phone 76% were kept.
+- Split is the weak spot: 64% top-1 on 212 split swipes against 82% on 258 folded. Many split misses are the same word retried, and many have the right word second or third.
+- `cornerWeight` 1.5 → 1: split 64.2 → 67.9%, folded 82.2 → 82.6%, the collected recordings unchanged (78.8%; with the model 85.3 → 85.9%), the simulator within noise. 0.5 and 0.75 scored like 1.
+- `endpointMargin` 1.0 (from 0.75) added 1–2 points on both recordings but doubled decode time (two thumbs 1.7 → 3.7 ms, one finger 3.4 → 9.2 ms per word on a desktop JVM, and decoding runs on the main thread), so it stayed 0.75.
+- The other knobs (lm, sigma, ew, xw, tscale, lw, cr) each moved it by a point or less.

@@ -80,7 +80,7 @@ How much it helps, top-1 on the same swipes decoded without the words before the
 | Collection phrases, one finger, folded (simulated) | 87% | 94% | 96% |
 | Collection phrases, one row, two thumbs, split (simulated) | 77% | 88% | 91% |
 | Collection phrases, one row, one finger, folded (simulated) | 65% | 85% | 89% |
-| Collected recordings (156 real swipes) | 79% | 85% | 85% |
+| Collected recordings (156 real swipes) | 79% | 85% | 86% |
 
 The model's probability of each word after the text is mixed with the word's frequency (80/20), so words it doesn't expect stay reachable. The stock model knows web pages: after "Let me" it expected "tell", and a message's first word was "The", "Chapter" or "How". Fine-tuning on 27 million tokens of messages (chat turns, dialogues, requests, and some web text so it keeps its general English; see [Credits](#license-and-credits)) moved it to "see" and "check", and to "I", "That", "Yeah" for the first word. On held-out chat messages (Blended Skill Talk) the next word is in its top three 45% of the time, up from 42%. Scoring the text after each word takes about 5 ms on a desktop CPU and about 30 ms on a Pixel 10 Pro Fold, where the model loads in about 1 s and takes about 240 MB of memory while loaded. The ONNX Runtime library makes the APK about 40 MB.
 
@@ -122,7 +122,7 @@ Accuracy on simulated noisy swipes (`DecoderAccuracyTest`):
 
 On one row, the decoder moves every touch onto the row and reads only left-right position. The same settings scored best there; none of the decoder's tuning knobs moved one-row accuracy by more than a point or two. Tapped words on one row are corrected right 97% of the time in simulation (taps aimed within 0.2 key widths).
 
-On a real recording of 186 two-thumb swipes on the folded phone (intended words checked by hand), top-1 is 80%; before strokes could cross the middle it was 60%. On the collected recordings (156 swipes, folded and split) it is 79%. `RecordedSwipesTest` replays the collected recordings in `app/src/test/recordings/` and fails if top-1 drops below a floor.
+On a real recording of 186 two-thumb swipes on the folded phone (intended words checked by hand), top-1 is 80%; before strokes could cross the middle it was 60%. On the collected recordings (156 swipes, folded and split) it is 79%. On 470 everyday swipes recorded on the phone it is 76% (83% folded, 68% split), without the language model. `RecordedSwipesTest` replays the collected recordings in `app/src/test/recordings/` and fails if top-1 drops below a floor.
 
 Decoding takes about 3 ms per word on a desktop JVM, two to three times that on one row (more words fit a one-dimensional path).
 
