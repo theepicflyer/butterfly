@@ -21,7 +21,7 @@ Pure Kotlin, no Android dependencies, so it runs fast in JVM unit tests. Coordin
 ## Changing the decoder
 
 - `RecordedSwipesTest` re-decodes the real swipes in `app/src/test/recordings/` on every test run and fails below `MIN_TOP1`. It's the main guard: real thumbs cross the middle, drift and mistime in ways the simulator doesn't. Each line has a `label` (the intended word, or null to skip). Check in only files from the collection screen (Settings → Collect test swipes, `CollectActivity`): they're labeled from the prompted phrase and hold nothing personal. The repo is public, so everyday recordings stay out. To add one: drop it in the folder and reset `MIN_TOP1` to just below the new combined score. Files so far: `collected-2026-12-04.jsonl` (137 swipes, 76.6% top-1) and `-2` (19, 94.7%). Check a new file's labels before adding it: where the top candidate equals the next or previous phrase word for several swipes in a row, the labels have slipped (see `RecordedSwipesTest.MIN_TOP1`).
-- Also measure with `DecoderAccuracyTest` (simulated noisy swipes from `GestureSimulator`). The README accuracy table comes from it; update the table if the numbers move.
+- Also measure with `DecoderAccuracyTest` (simulated noisy swipes from `GestureSimulator`). The accuracy table below comes from it; update the table if the numbers move.
 - Grid search over `Params`: `./gradlew :app:testDebugUnitTest --tests '*DecoderAccuracyTest.tune' -Dtune=true -Dgrid='sigma=0.3;lm=1.2|sigma=0.4' -i`. The `tune`, breakdown, timing and retrace helpers are skipped unless `-Dtune=true`.
 - Real swipes with other settings: `ReplayTest` re-decodes a recording file or folder (`-Dreplay=/path/to/butterfly-swipes.jsonl`, or `-Dreplay=src/test/recordings` for the checked-in ones; relative paths start at `app/`) and takes `-Dgrid` like the tuner. Prefer real recordings over the simulator.
 - `ReplayTest -Dexplain='37:currency,chevy;90:chou'` prints each word's spatial cost, timing, and which stroke typed each letter, for recorded swipes by line number (or the `idx` field).
@@ -35,6 +35,22 @@ Pure Kotlin, no Android dependencies, so it runs fast in JVM unit tests. Coordin
 - Timing is sloppy: a tap can land 40+ ms after the other thumb finished all its letters ("chou": C tapped after H-O-U). Keep the hard order check loose (`orderSlackMs` 400); the soft timing penalty does the ranking.
 - Drift: a thumb rests on its last letter, then slides 0.5-2.5 keys toward the next letter before lifting, because the other thumb typed it ("of", "box", "per"). `driftCuts` offers the stroke cut at its last rest. Without restrictions this stole real final letters ("seems" -> "seem", "they" -> "the"), so a cut costs `driftFixed` + `driftWeight` per dropped key and is only allowed when the tail heads toward the next letter and another stroke types it. Trying the last 3 rests instead of 1 cost 0.6% on the simulator and fixed nothing real.
 - Most remaining misses have letters missing from the strokes entirely (a thumb never reached the key), which no model can fix.
+
+## Accuracy
+
+Simulated noisy swipes (`DecoderAccuracyTest`), without the language model:
+
+| | top-1 | top-3 |
+|---|---|---|
+| Two thumbs, split, common words | 93% | 98% |
+| Two thumbs, split, random words from the top 10k | 86% | 96% |
+| One finger, full layout, common words | 88% | 96% |
+| One row, two thumbs, split, common words | 79% | 90% |
+| One row, two thumbs, split, random words from the top 10k | 53% | 77% |
+| One row, one finger, folded, common words | 66% | 82% |
+| One row, two thumbs, folded, common words | 79% | 89% |
+
+Tapped words on one row are corrected right 97% of the time in simulation (taps aimed within 0.2 key widths). Decoding takes about 3 ms per word on a desktop JVM, two to three times that on one row. Real recordings: see `RecordedSwipesTest` above; with the model, `lm/CLAUDE.md`.
 
 ## Everyday recording (Dec 9 2026, 472 swipes, not checked in)
 
