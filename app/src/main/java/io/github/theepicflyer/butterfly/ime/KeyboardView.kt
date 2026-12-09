@@ -183,6 +183,9 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     private val density = resources.displayMetrics.density
     private var model: KeyboardModel? = null
 
+    /** The layout on screen. The promo video (`PromoVideoTest`) draws its switches with [drawMorph]. */
+    internal val placed: KeyboardModel? get() = model
+
     val geometry: KeyGeometry? get() = model?.takeIf { it.hasLetters }?.geometry
     val isSplit: Boolean get() = model?.split == true
 
@@ -842,7 +845,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
      * Positions are interpolated from the top while the height is too, which keeps the bottom row
      * in place.
      */
-    private fun drawMorph(canvas: Canvas, from: KeyboardModel, to: KeyboardModel, t: Float, upper: Boolean) {
+    internal fun drawMorph(canvas: Canvas, from: KeyboardModel, to: KeyboardModel, t: Float, upper: Boolean) {
         fun mix(a: Float, b: Float) = a + (b - a) * t
         val h = from.height + (to.height - from.height) * t
         // Nothing over the suggestion bar, except keys that are in it on either layout.
