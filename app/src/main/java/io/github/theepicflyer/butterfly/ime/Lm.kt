@@ -198,6 +198,7 @@ object Lm {
                 return@execute
             }
             post(State.LOADING, null, known)
+            if (Log.isLoggable(TAG, Log.VERBOSE)) LmBench.run(context, dir)
             try {
                 val t = SystemClock.elapsedRealtime()
                 model?.close()
