@@ -570,11 +570,12 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         updateAutoCaps()
         val mode = caseMode()
         candidates = results.map { applyCase(it.entry.display, mode) }.distinct()
-        if (recording) SwipeLog.gesture(strokes, geometry, keyboard?.isSplit == true, candidates)
+        val lm = if (Lm.state == Lm.State.READY) Lm.installed?.name else null
+        if (recording) SwipeLog.gesture(strokes, geometry, keyboard?.isSplit == true, candidates, lm, context != null)
         // Every swipe on the collection screen is the next word of its phrase, right or wrong.
         collected = collectPhrase != null && label != null
         if (collectPhrase != null && label != null) {
-            CollectLog.gesture(strokes, geometry, keyboard?.isSplit == true, candidates, collectPhrase, label, CollectLog.word)
+            CollectLog.gesture(strokes, geometry, keyboard?.isSplit == true, candidates, collectPhrase, label, CollectLog.word, lm, context != null)
             CollectLog.advance()
         }
         if (prefs.wordTick) keyboard?.haptics?.wordDone()

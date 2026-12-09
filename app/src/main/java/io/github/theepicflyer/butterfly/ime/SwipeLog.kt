@@ -3,6 +3,7 @@ package io.github.theepicflyer.butterfly.ime
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
+import io.github.theepicflyer.butterfly.BuildConfig
 import io.github.theepicflyer.butterfly.decoder.KeyGeometry
 import io.github.theepicflyer.butterfly.decoder.Stroke
 import org.json.JSONArray
@@ -15,7 +16,8 @@ import java.util.concurrent.Executors
  * the decoder.
  *
  * One JSON object per line. Each holds the strokes (key units, ms from the first touch), the key
- * centers, the candidates offered, and what happened next:
+ * centers, the candidates offered, the app version ("app"), the language model loaded, if any
+ * ("lm") and whether its scores were used for this word ("ctx"), and what happened next:
  *  - "kept": the top candidate stayed
  *  - "picked": another suggestion was tapped ("word" is the one picked)
  *  - "deleted": backspace removed the word; "retyped" is the next word written instead, if any
@@ -50,11 +52,14 @@ object SwipeLog {
         file = file(context)
     }
 
-    /** A swiped word was decoded and shown with [candidates] (the first is the one inserted). */
-    fun gesture(strokes: List<Stroke>, geometry: KeyGeometry, split: Boolean, candidates: List<String>) {
+    /**
+     * A swiped word was decoded and shown with [candidates] (the first is the one inserted). [lm]:
+     * the loaded language model's name, if any; [ctx]: its scores were used.
+     */
+    fun gesture(strokes: List<Stroke>, geometry: KeyGeometry, split: Boolean, candidates: List<String>, lm: String?, ctx: Boolean) {
         if (candidates.isEmpty() || strokes.isEmpty()) return
         finishCurrent()
-        val json = swipeJson(strokes, geometry, split, candidates).put("time", System.currentTimeMillis())
+        val json = swipeJson(strokes, geometry, split, candidates, lm, ctx).put("time", System.currentTimeMillis())
         val rec = Rec(json, candidates[0])
         val now = SystemClock.uptimeMillis()
         rec.replaces = awaiting.filter { now - it.deletedAt < RETYPE_WINDOW_MS }
@@ -161,11 +166,16 @@ object SwipeLog {
         }
     }
 
-    /** One swiped word: layout, key centers, strokes (ms from the first touch) and candidates shown. */
-    fun swipeJson(strokes: List<Stroke>, geometry: KeyGeometry, split: Boolean, candidates: List<String>): JSONObject {
+    /**
+     * One swiped word: layout, key centers, strokes (ms from the first touch), candidates shown,
+     * and what decoded it (app version, language model, see [gesture]).
+     */
+    fun swipeJson(strokes: List<Stroke>, geometry: KeyGeometry, split: Boolean, candidates: List<String>, lm: String?, ctx: Boolean): JSONObject {
         val t0 = strokes.minOf { it.startTime }
         return JSONObject()
             .put("v", 1)
+            .put("app", BuildConfig.VERSION_NAME)
+            .apply { if (lm != null) put("lm", lm).put("ctx", ctx) }
             .put("split", split)
             .apply { if (geometry.rowY != null) put("oneRow", true) }
             .put("keys", JSONArray().apply {

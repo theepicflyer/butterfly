@@ -89,10 +89,16 @@ object CollectLog {
         file = file(context)
     }
 
-    /** A swiped word meant to be [label], word [pos] of [phrase], was decoded as [candidates]. */
-    fun gesture(strokes: List<Stroke>, geometry: KeyGeometry, split: Boolean, candidates: List<String>, phrase: String, label: String, pos: Int) {
+    /**
+     * A swiped word meant to be [label], word [pos] of [phrase], was decoded as [candidates];
+     * [lm] and [ctx] as in [SwipeLog.gesture].
+     */
+    fun gesture(
+        strokes: List<Stroke>, geometry: KeyGeometry, split: Boolean, candidates: List<String>,
+        phrase: String, label: String, pos: Int, lm: String?, ctx: Boolean,
+    ) {
         if (candidates.isEmpty() || strokes.isEmpty()) return
-        val line = SwipeLog.swipeJson(strokes, geometry, split, candidates)
+        val line = SwipeLog.swipeJson(strokes, geometry, split, candidates, lm, ctx)
             .put("label", label)
             .put("phrase", phrase)
             .put("pos", pos)
