@@ -54,12 +54,13 @@ tools/lm/train_lm.py on {tokens:.0f} million tokens of short texts, one message 
 """
 
 DISTILLED = """a {params:.1f} million parameter model trained by tools/lm/distill_lm.py to
-predict what a larger model predicts, on {tokens:.0f} million tokens of short texts, one message
-each, from:
+predict what a larger model predicts, on {tokens} tokens of short texts, one message each,
+from:
 {sources}No text from them is included in the package. Its token table started from the larger
 model's.
 
-The larger model (the teacher) is {teacher}: {teacher_origin}
+The larger model (the teacher) is {teacher}:
+{teacher_origin}
 """
 
 # Training data, by prep_data.py's source names.
@@ -82,6 +83,10 @@ CREDITS = {
 
 def sources(mix):
     return "".join(f"  - {CREDITS[s]}\n" for s, share in mix.items() if share > 0)
+
+
+def count(n):
+    return f"{n / 1e9:.1f} billion" if n >= 1e9 else f"{n / 1e6:.0f} million"
 
 
 def hf_origin(model_dir):
@@ -137,7 +142,7 @@ def from_student(path):
     info = ck["info"]
     teacher_name, teacher_origin = hf_origin(info["teacher"])
     origin = DISTILLED.format(params=s.size() / 1e6, teacher=teacher_name, teacher_origin=teacher_origin.strip(),
-                              tokens=info["tokens"] / 1e6, sources=sources(info["mix"]))
+                              tokens=count(info["tokens"]), sources=sources(info["mix"]))
 
     def ref(ids):
         with torch.no_grad():

@@ -8,15 +8,17 @@ The model is optional and is not in the app. You download the package (`butterfl
 
 1. **[SmolLM2-135M](https://huggingface.co/HuggingFaceTB/SmolLM2-135M)** by Hugging Face (Apache License 2.0): a 135 million parameter model pretrained on web text, code and math. This was the first package, lm-1.
 2. **lm-2**: SmolLM2-135M fine-tuned on 27 million tokens of short messages (sources below), so that it predicts what people type rather than web pages. For example, it learned to guess a message's first word: "I", "Hey", "Yeah". The training was a full fine-tune with AdamW, learning rate 5e-5, on a cosine schedule (`tools/lm/train_lm.py`).
-3. **lm-3** (the current package): a ⟪N⟫ million parameter model trained from scratch to predict what lm-2 predicts. This is called knowledge distillation (`tools/lm/distill_lm.py`).
+3. **lm-3** (the current package): a new 44 million parameter model trained to predict what lm-2 predicts. This is called knowledge distillation (`tools/lm/distill_lm.py`).
    - At every position, its loss is 0.9 × cross-entropy against lm-2's whole next-token distribution, plus 0.1 × cross-entropy against the actual next token.
    - lm-2 runs in the same training loop, so its predictions are fresh for every batch.
-   - The data is ⟪1.5⟫ billion tokens drawn from the same sources as lm-2's. The smaller sources repeat many times.
-   - The model is a Llama-style decoder (RMSNorm, rotary positions, grouped-query attention, SwiGLU) with ⟪shape⟫. It shares one token table between input and output, and it uses SmolLM2's tokenizer.
+   - The data is 2 billion tokens drawn from the same sources as lm-2's. The smaller sources repeat many times.
+   - The model is a Llama-style decoder (RMSNorm, rotary positions, grouped-query attention, SwiGLU) with 16 layers of width 384, 6 attention heads sharing 2 key/value heads, and a feed-forward width of 1,024. It shares one token table between input and output, and it uses SmolLM2's tokenizer.
    - Its token table started as lm-2's, projected onto its top principal components.
-   - Three sizes trained side by side on the same batches: 25M, 44M and 70M parameters. The 70M model scored the same as the 44M one after 62 million tokens and was dropped. ⟪which was kept, and why⟫
+   - Three sizes trained side by side on the same batches: 25M, 44M and 70M parameters.
+     - The 70M model scored the same as the 44M one after 62 million tokens and was dropped.
+     - The 25M model stayed about a point behind lm-2 on the swipe tests from 190 million tokens on, while the 44M model kept closing in. The 25M model stopped at 585 million tokens, and the 44M one went on alone.
 
-All of this was trained on one desktop GPU (AMD Radeon RX 9070 XT). lm-2's fine-tune took about ⟪1⟫ hour, and lm-3's distillation about ⟪N⟫ hours.
+All of this was trained on one desktop GPU (AMD Radeon RX 9070 XT). lm-3's distillation took about 11 hours, after an hour of pilot runs. The released model is the run's last checkpoint, not the one that happened to score best on the tests below.
 
 ## Training data
 
@@ -47,14 +49,14 @@ Only text with a clear license that allows this use:
 
 | | lm-2 | lm-3 |
 |---|---|---|
-| Parameters | 135M | ⟪⟫ |
-| Package | 168 MB | ⟪⟫ |
-| Next word, Blended Skill Talk, top-3 (mean of the three) | 37.1% | ⟪⟫ |
-| Real swipes, top-1 | 83.1% | ⟪⟫ |
-| Simulated, two thumbs split / one finger / one row split / one row | 97.9 / 96.0 / 91.0 / 89.8% | ⟪⟫ |
-| Time per token, one desktop core (plain C) | 29 ms | ⟪⟫ |
+| Parameters | 135M | 44M |
+| Package | 168 MB | 45 MB |
+| Next word, Blended Skill Talk, top-3 (mean of the three) | 37.1% | 36.4% |
+| Real swipes, top-1 | 83.1% | 82.9% |
+| Simulated, two thumbs split / one finger / one row split / one row | 97.9 / 96.0 / 91.0 / 89.8% | 97.8 / 95.8 / 90.5 / 89.8% |
+| Time per token, one desktop core (plain C) | 29 ms | 13.5 ms |
 
-Without a model, Butterfly ranks words by frequency alone: 75.4% on the real swipes, and 92.8 / 87.2 / 76.4 / 66.6% on the simulated ones.
+On swipes, lm-3 is within half a point of lm-2: one of the 556 real swipes, and up to six of the 1,229 simulated words. Without a model, Butterfly ranks words by frequency alone: 75.4% on the real swipes, and 92.8 / 87.2 / 76.4 / 66.6% on the simulated ones.
 
 ## On the phone
 
@@ -62,7 +64,7 @@ The app runs the model with its own few hundred lines of C (`app/src/main/cpp`),
 - Weights are 8-bit integers in blocks of 32, each block with its own scale. The file is memory-mapped.
 - On phones with the ARMv8.2 dot product instruction (about 2018 on), the runtime uses it. On older arm64 phones it falls back to plain C, which gives exactly the same results.
 - Dropping ONNX Runtime took the APK from 39.7 MB to 3.2 MB.
-- ⟪speed on the phone⟫
+- The weights the phone reads for each token went from about 140 MB (lm-2) to 47 MB. Speed and battery on a phone haven't been measured yet for lm-3.
 
 ## Reproducing it
 

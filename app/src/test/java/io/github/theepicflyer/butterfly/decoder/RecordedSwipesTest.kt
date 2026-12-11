@@ -90,8 +90,9 @@ class RecordedSwipesTest {
         const val MIN_TOP1 = 0.75
 
         /**
-         * With the language model (see [recordedSwipesWithContext]): just below 83.1% of 556
-         * with butterfly-lm-2 (SmolLM2-135M tuned for messages, 8-bit, through the app's runtime).
+         * With the language model (see [recordedSwipesWithContext]): just below 82.9% of 556
+         * with butterfly-lm-3 (44M, distilled from lm-2, 8-bit, through the app's runtime; lm-2
+         * scored 83.1%).
          */
         const val MIN_TOP1_LM = 0.82
     }

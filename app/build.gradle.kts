@@ -13,10 +13,10 @@ plugins {
 // download it to ~/.cache/butterfly-lm and unpack it into build/lm. Distilled by
 // tools/lm/distill_lm.py, packaged by tools/lm/build_lm.py.
 val lmName = "butterfly-lm-3"
-val lmLabel = "Butterfly 16M"
+val lmLabel = "Butterfly 44M"
 val lmUrl = "https://github.com/theepicflyer/butterfly/releases/download/lm-3/$lmName.zip"
-val lmSha256 = "0000000000000000000000000000000000000000000000000000000000000000"
-val lmBytes = 0L
+val lmSha256 = "939d65bd40348fc38602f39ea18a661f0d522d8df1170f4438557ca4777dc5cf"
+val lmBytes = 45_131_243L
 
 val lmZip = File(System.getProperty("user.home"), ".cache/butterfly-lm/$lmName.zip")
 val lmDir = layout.buildDirectory.dir("lm/$lmName")

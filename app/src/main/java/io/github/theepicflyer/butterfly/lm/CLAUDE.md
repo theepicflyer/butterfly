@@ -30,17 +30,23 @@ ONNX Runtime ran lm-1 and lm-2 until 0.16. It was 36 MB of the 39.7 MB APK, prep
 
 ## The model package
 
-- `butterfly-lm-3.zip`, release `lm-3` (not marked latest; the app's own releases are `v*`). ⟪TBD size, params, shape⟫, distilled from lm-2 (below), `starts_text=true`. The checksum, size and URL are in `app/build.gradle.kts`; `Lm.KNOWN` takes them from there.
+- `butterfly-lm-3.zip`, release `lm-3` (not marked latest; the app's own releases are `v*`). 45 MB (model.bin 46.8 MB), 44.1M parameters (token table 18.9M): d384, 16 layers, 6 heads sharing 2 key/value heads (head 64), SwiGLU 1024, rope theta 10000; distilled from lm-2 (below), `starts_text=true`. The checksum, size and URL are in `app/build.gradle.kts`; `Lm.KNOWN` takes them from there.
 - lm-1 (stock SmolLM2-135M, 160 MB) and lm-2 (SmolLM2-135M fine-tuned for messages, 168 MB) were ONNX packages. 0.16 can't run them: `Lm` deletes an installed one and settings ask for lm-3 (`Lm.outdated`). A package needs a new name whenever the app stops reading the old one.
 - The stock model knows web pages, not messages: after BOS alone it expects "Chapter", "Bob", and "Let me" is followed by "start" before "know". So the keyboard doesn't ask a model for a field's first word unless it says it was trained on messages (`LanguageModel.startsText`, `starts_text` in `lm.properties`, false unless `build_lm.py --starts-text`). lm-2 and lm-3 set it: after BOS they expect "I", "That", "Yeah", "Hey".
 
 ## Distillation (lm-3)
 
-⟪TBD⟫
+Tools in `tools/CLAUDE.md` (`distill_lm.py`). The teacher is lm-2 (PyTorch, bf16, in the loop); loss 0.9 × cross-entropy with its whole distribution + 0.1 × the plain next-token loss; same data sources as lm-2, mix soda 0.37, wildchat 0.30, fineweb 0.27, taskmaster 0.03, hh 0.02, oasst2 0.01 (by 2B tokens, by their shares: SODA about 4 epochs, WildChat 9, FineWeb 1.6, Taskmaster, hh and oasst2 15-30). AdamW, lr 2e-3, cosine to 0.1x over the run, batches of 8 × 8192 tokens. Public account: `docs/language-model.md`.
+- Pilots at 62M tokens: a token table of rank 128 (projected up) lost 0.12-0.17 nats of eval loss to the full width, so all runs use the full table, started from the teacher's top principal components (`--pca-init`).
+- One run with three students on the same batches (`long.sh` in `~/butterfly-lm/distill`, not in the repo): s 25M (d256, 16 layers, 4 heads / 2 KV, ffn 768), m 44M (d384, 16 layers, 6 / 2, ffn 1024), l 70M (d512, 16 layers, ffn 1408). At 62M tokens the mean BST top-3 was 33.9 / 34.6 / 34.6: l dropped. s's swipe tests stayed about a point under lm-2 from 190M tokens on (recordings 81.8-82.2%, one row 88.2-88.6%), m's came within half a point, so s was dropped at 585M tokens and m went on alone to 2B (24k tokens/s with three students, 39k with two, 60k with m alone, 8.8 GB).
+- m's swipe tests were flat from 750M tokens on, within a few tenths of lm-2 and moving by as much between checkpoints (recordings 82.4-83.1%, lm-2 83.1%), while the next-word harness crept up (mean BST top-3 35.8 → 36.25; lm-2 through the runtime 37.1). Words lost and gained against lm-2 were one-offs ("had"/"has", "in"/"on"), no pattern.
+- The released model is the run's last checkpoint (not picked by the swipe tests): mean BST top-3 36.4 (lm-2 37.1), recordings 82.9% (83.1), simulated 97.8 / 95.8 / 90.5 / 89.8% (97.9 / 96.0 / 91.0 / 89.8), desktop plain kernel 13.5 ms a token (29). `tools/lm/check_arm.sh` gives the same checksum on x86, Cortex-A53 and Neoverse N1 (both kernels). For a model closer still, the next step is a bigger student for the whole run (the 70M one was only dropped because it didn't lead at 62M tokens).
+- The phrases of the recorded swipes predate the training data; 21 of the 161 occur verbatim in it (mostly SODA). Without their swipes (476 left) lm-2 scored 82.8% vs 83.1% overall: the overlap doesn't flatter the scores.
+- Once (436M tokens) the eval's loss came out NaN while its accuracies and the training were normal; not seen again.
 
 ## On the phone
 
-⟪TBD lm-3 on the phone: untested⟫
+lm-3 through the C runtime is untested on the phone so far: speed, battery and memory there are still to measure (`LmBench` and the settings figure, below). It reads 47 MB of weights a token against lm-2's 134 MB.
 
 Pixel 10 Pro Fold (Tensor G5, 8 cores) with lm-2 on ONNX Runtime (0.14–0.15), measured over adb (see the root CLAUDE.md):
 - About 30 ms per word while typing (the settings figure: requests that ran 1–4 tokens; the model 29 ms median, word scores 3 ms), against about 5 ms for the model alone on a desktop core. No swipe or autocorrection in a first session went without the scores.
