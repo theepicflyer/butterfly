@@ -3,12 +3,16 @@ package io.github.theepicflyer.butterfly.ime
 import android.app.Activity
 import android.os.Looper
 import android.text.InputType
+import android.text.TextUtils
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.CorrectionInfo
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.ExtractedText
+import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
+import android.view.inputmethod.SurroundingText
 import android.widget.EditText
 import android.widget.LinearLayout
 import io.github.theepicflyer.butterfly.BuildConfig
@@ -885,6 +889,84 @@ class EditingTest {
         assertEquals("Please fill out the ", text)
         settle()
         assertTrue(strip.shownSlots().toString(), "form" in strip.shownSlots().map { it.first })
+    }
+
+    /**
+     * An editor that applies the keyboard's edits but, until [catchUp], answers reads with the
+     * text as it was at [lag], as Compose text fields and WebView do right after an edit. It
+     * then reports the new selection, as editors do once an edit is applied.
+     */
+    private class LaggingConnection(private val edit: EditText, target: InputConnection) : InputConnectionWrapper(target, true) {
+        private var seen: String? = null
+        private var cursor = 0
+
+        fun lag() {
+            seen = edit.text.toString()
+            cursor = edit.selectionEnd
+        }
+
+        fun catchUp(ime: ButterflyIME) {
+            val old = cursor
+            seen = null
+            val e = edit.text
+            ime.onUpdateSelection(
+                old, old, edit.selectionStart, edit.selectionEnd,
+                android.view.inputmethod.BaseInputConnection.getComposingSpanStart(e),
+                android.view.inputmethod.BaseInputConnection.getComposingSpanEnd(e),
+            )
+        }
+
+        override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence? =
+            seen?.let { it.substring(maxOf(0, cursor - n), cursor) } ?: super.getTextBeforeCursor(n, flags)
+
+        override fun getTextAfterCursor(n: Int, flags: Int): CharSequence? =
+            seen?.let { it.substring(cursor, minOf(it.length, cursor + n)) } ?: super.getTextAfterCursor(n, flags)
+
+        override fun getSelectedText(flags: Int): CharSequence? = if (seen != null) null else super.getSelectedText(flags)
+
+        override fun getCursorCapsMode(reqModes: Int): Int =
+            seen?.let { TextUtils.getCapsMode(it, cursor, reqModes) } ?: super.getCursorCapsMode(reqModes)
+
+        override fun getSurroundingText(beforeLength: Int, afterLength: Int, flags: Int): SurroundingText? = seen?.let {
+            val start = maxOf(0, cursor - beforeLength)
+            SurroundingText(it.substring(start, minOf(it.length, cursor + afterLength)), cursor - start, cursor - start, start)
+        } ?: super.getSurroundingText(beforeLength, afterLength, flags)
+
+        override fun getExtractedText(request: ExtractedTextRequest?, flags: Int): ExtractedText? = seen?.let {
+            ExtractedText().apply { text = it; startOffset = 0; selectionStart = cursor; selectionEnd = cursor }
+        } ?: super.getExtractedText(request, flags)
+    }
+
+    @Test
+    fun modelNextWordsAfterAPickFollowTheEditor() {
+        val strip = child<SuggestionStrip>()
+        installModel()
+        val lagging = LaggingConnection(edit, ime.ic!!)
+        ime.ic = lagging
+        setField("Thanks. ")
+        settle()
+        val start = strip.shownSlots().map { it.first }
+        assertTrue(start.toString(), start.isNotEmpty() && start.all { it[0].isUpperCase() })
+        // A word picked at the sentence start; the editor answers with "Thanks. " until it catches up.
+        lagging.lag()
+        ime.onSuggestionPicked("Do")
+        lagging.catchUp(ime)
+        settle()
+        assertEquals("Thanks. Do", text)
+        // Words for after "Do", mid-sentence: lowercase (but "I"), not the sentence start's again.
+        val next = strip.shownSlots().map { it.first }
+        assertTrue(next.toString(), next.isNotEmpty() && next != start)
+        assertTrue(next.toString(), next.all { it[0].isLowerCase() || it == "I" || it.startsWith("I'") })
+        // Mid-sentence too: after "Can " and a picked "you", the words for after "you".
+        setField("Can ")
+        settle()
+        val before = strip.shownSlots().map { it.first }
+        lagging.lag()
+        ime.onSuggestionPicked("you")
+        lagging.catchUp(ime)
+        settle()
+        assertEquals("Can you", text)
+        assertTrue(strip.shownSlots().toString(), strip.shownSlots().map { it.first } != before)
     }
 
     @Test
