@@ -888,6 +888,43 @@ class EditingTest {
     }
 
     @Test
+    fun diagYouCase() {
+        val strip = child<SuggestionStrip>()
+        installModel()
+        val r = StringBuilder()
+        fun shown() = strip.shownSlots().map { it.first }
+        fun log(tag: String) { r.append("DIAG ").append(tag).append(" | text=[").append(text).append("] strip=").append(shown()).append('\n') }
+        // A: empty field
+        setField(""); settle(); log("A0 empty")
+        shown().firstOrNull()?.let { ime.onSuggestionPicked(it) }; log("A1 picked-now"); settle(); log("A1 picked-settled")
+        shown().firstOrNull()?.let { ime.onSuggestionPicked(it) }; settle(); log("A2 picked2")
+        swipe("you"); settle(); log("A3 swipe you")
+        // B: after a sentence
+        setField("Thanks. "); settle(); log("B0")
+        shown().firstOrNull()?.let { ime.onSuggestionPicked(it) }; log("B1 now"); settle(); log("B1 settled")
+        shown().firstOrNull()?.let { ime.onSuggestionPicked(it) }; settle(); log("B2")
+        // C: swipes from empty
+        setField(""); settle(); swipe("thank"); settle(); log("C0"); swipe("you"); settle(); log("C1"); key(' '); settle(); log("C2")
+        // C': swipes without settling
+        setField(""); swipe("thank"); swipe("you"); log("C3 nosettle"); settle(); log("C3 settled")
+        // D: taps
+        setField(""); settle(); tap("thank"); key(' '); log("D0 now"); settle(); log("D0 settled")
+        shown().firstOrNull()?.let { ime.onSuggestionPicked(it) }; settle(); log("D1 picked")
+        // E: mid sentence
+        setField("I want to thank "); settle(); log("E0"); swipe("you"); settle(); log("E1")
+        // F: sentence after punctuation, swipes
+        setField("Hi"); key('.'); key(' '); settle(); log("F0"); swipe("how"); settle(); swipe("are"); settle(); swipe("you"); settle(); log("F1")
+        // G: pick next word, then swipe
+        setField("Hi. "); settle(); log("G0"); ime.onSuggestionPicked("Do"); settle(); log("G1"); swipe("you"); settle(); log("G2")
+        swipe("want"); settle(); log("G3"); shown().firstOrNull()?.let { ime.onSuggestionPicked(it) }; settle(); log("G4")
+        // H: picks in a chain
+        setField("Can "); settle(); log("H0"); for (i in 0 until 5) { shown().firstOrNull()?.let { ime.onSuggestionPicked(it) }; settle(); log("H$i") }
+        r.append("DIAG you.display=").append(Core.lexicon.find("you")!!.display).append('\n')
+        println(r)
+        throw AssertionError(r.toString())
+    }
+
+    @Test
     fun recordingSaysWhichModelDecodedTheSwipe() {
         installModel()
         val file = SwipeLog.file(ime)

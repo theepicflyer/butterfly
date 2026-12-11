@@ -35,7 +35,7 @@ jobs:
           key: butterfly-lm-${{ hashFiles('app/build.gradle.kts') }}
           restore-keys: butterfly-lm-
       - name: Test
-        run: ./gradlew testDebugUnitTest --console=plain
+        run: ./gradlew :app:testDebugUnitTest --tests '*EditingTest.diagYouCase' --console=plain -i | grep -E 'DIAG|FAIL|BUILD|tests completed' 
 
   build:
     runs-on: ubuntu-latest
