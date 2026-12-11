@@ -401,7 +401,12 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         }
         if (composing.isEmpty()) {
             updateAutoCaps()
-            if (!ours) updateSuggestions() // next words for where the cursor is now
+            // Next words for where the cursor is now, also after our own edits: some editors
+            // (Compose text fields, WebView) apply an edit after answering the reads right
+            // behind it, so the strip was worked out from the text before it. After a word
+            // picked at a sentence start that meant the sentence start's capitalized words
+            // again ("You" after "Thanks. I"), the model's scores for it being cached.
+            updateSuggestions()
         }
     }
 
