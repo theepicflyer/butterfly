@@ -868,6 +868,84 @@ class EditingTest {
         }
     }
 
+    /**
+     * Frames of flicking a learned "You" up off the bar (folded width), for the PR description:
+     * the bar offers "You" after "Thank", the thumb drags it up until it is struck through and lets
+     * go, the bar offers "you", and a tap puts it in. Written to `flick-to-forget/`.
+     */
+    @Test
+    fun flickToForgetFrames() {
+        Core.forgetLearned(ime)
+        try {
+            shiftTapYou("Thank ") // learns "You", and the pair "thank you"
+            width = 1080
+            relayout()
+            setField("Thanks for the help. Thank ")
+            shadowOf(Looper.getMainLooper()).idle()
+            val strip = child<SuggestionStrip>()
+            assertTrue("the bar offers the learned capital", strip.shownSlots().any { it.first == "You" })
+
+            val out = File("build/screenshots/flick-to-forget").apply { deleteRecursively(); mkdirs() }
+            File(out, "fps.txt").writeText("30")
+            val sh = strip.height.toFloat()
+            val w = strip.width
+            val textPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFF202124.toInt()
+                textSize = sh * 0.42f
+            }
+            val thumb = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0x66000000 }
+            var frame = 0
+            var finger: Pair<Float, Float>? = null
+            fun shot(times: Int = 1) {
+                repeat(times) {
+                    val bmp = android.graphics.Bitmap.createBitmap(w, (sh * 3).toInt(), android.graphics.Bitmap.Config.ARGB_8888)
+                    val c = android.graphics.Canvas(bmp)
+                    c.drawColor(0xFFFFFFFF.toInt())
+                    c.drawText(text + "|", sh * 0.4f, sh * 1.1f, textPaint)
+                    c.save()
+                    c.translate(0f, sh * 2)
+                    strip.draw(c)
+                    c.restore()
+                    finger?.let { (fx, fy) -> c.drawCircle(fx, fy + sh * 2, sh * 0.42f, thumb) }
+                    File(out, "%03d.png".format(frame++)).outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                    bmp.recycle()
+                }
+            }
+            fun touch(action: Int, x: Float, y: Float) {
+                val e = android.view.MotionEvent.obtain(1000, 1000, action, x, y, 0)
+                strip.dispatchTouchEvent(e)
+                e.recycle()
+                finger = if (action == android.view.MotionEvent.ACTION_UP) null else x to y
+            }
+            fun slotX(word: String): Float = strip.shownSlots().first { it.first == word }.let { (it.second + it.third) / 2 }
+
+            shot(20)
+            val x = slotX("You")
+            touch(android.view.MotionEvent.ACTION_DOWN, x, sh / 2)
+            shot(6)
+            val steps = 18
+            for (i in 1..steps) {
+                touch(android.view.MotionEvent.ACTION_MOVE, x, sh / 2 - sh * 1.8f * i / steps)
+                shot()
+            }
+            shot(10)
+            touch(android.view.MotionEvent.ACTION_UP, x, sh / 2 - sh * 1.8f)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("you", Core.lexicon.find("you")!!.display)
+            assertTrue("the bar offers lowercase \"you\"", strip.shownSlots().any { it.first == "you" })
+            shot(20)
+            val y = slotX("you")
+            touch(android.view.MotionEvent.ACTION_DOWN, y, sh / 2)
+            shot(5)
+            touch(android.view.MotionEvent.ACTION_UP, y, sh / 2)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("Thanks for the help. Thank you", text)
+            shot(30)
+        } finally {
+            Core.forgetLearned(ime)
+        }
+    }
+
     // ---- language model ----
 
     /** Installs the model package as "Import…" does (skipped without it) and waits until it is loaded. */
