@@ -14,6 +14,9 @@ Several students can train at once (--student NAME:dim=384,layers=16,... repeate
 OUT_DIR/NAME): they see the same batches and share the teacher's forward pass, which is most of
 the work for students this small.
 
+To pause (to free the GPU), create OUT_DIR/pause or send SIGTERM: the run finishes its step,
+saves OUT_DIR/ckpt.pt and exits with status 3. Run it again with the same arguments to go on.
+
 Evaluates like train_lm.py (top-1/top-3 next word among one-token dictionary words, BST and SODA)
 every --eval-every steps; keeps the best by the mean BST top-3 in best.pt and the last in last.pt
 (weights, config, train info), which build_lm.py packages. Resumes from OUT_DIR/ckpt.pt.
@@ -23,6 +26,7 @@ import json
 import math
 import os
 import random
+import signal
 import sys
 import time
 
@@ -298,6 +302,19 @@ def main():
 
     win = fresh()
     micro = data.batches(a.budget)
+    stop = []
+    signal.signal(signal.SIGTERM, lambda *_: stop.append(1))
+    pause_file = f"{a.out}/pause"
+
+    def checkpoint():
+        if len(runs) == 1 and not runs[0]["name"]:
+            state = {"model": runs[0]["model"].state_dict(), "opt": runs[0]["opt"].state_dict(), "best": runs[0]["best"]}
+        else:
+            state = {"students": {run["name"]: {"model": run["model"].state_dict(), "opt": run["opt"].state_dict(),
+                                                "best": run["best"]} for run in runs}}
+        torch.save(dict(state, step=step, seen=seen), ckpt + ".tmp")
+        os.replace(ckpt + ".tmp", ckpt)
+
     while True:
         frac = seen / a.tokens
         if step < a.warmup:
@@ -362,16 +379,16 @@ def main():
                     print(f"saved best {run['name']} ({run['best']:.2f})", flush=True)
                 if a.keep_every and step % a.keep_every == 0:
                     save(run, f"{run['dir']}/step{step}.pt", step, seen)
-            if len(runs) == 1 and not runs[0]["name"]:
-                state = {"model": runs[0]["model"].state_dict(), "opt": runs[0]["opt"].state_dict(), "best": runs[0]["best"]}
-            else:
-                state = {"students": {run["name"]: {"model": run["model"].state_dict(), "opt": run["opt"].state_dict(),
-                                                    "best": run["best"]} for run in runs}}
-            torch.save(dict(state, step=step, seen=seen), ckpt + ".tmp")
-            os.replace(ckpt + ".tmp", ckpt)
+            checkpoint()
             t0 = time.time()
         if done:
             break
+        if stop or os.path.exists(pause_file):
+            checkpoint()
+            if os.path.exists(pause_file):
+                os.remove(pause_file)
+            print(f"paused at step {step}, {seen / 1e6:.1f}M tokens", flush=True)
+            sys.exit(3)
     for run in runs:
         save(run, f"{run['dir']}/last.pt", step, seen)
 
