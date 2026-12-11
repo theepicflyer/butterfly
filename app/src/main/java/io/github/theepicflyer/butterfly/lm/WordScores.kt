@@ -29,6 +29,12 @@ class WordScores(private val lex: Lexicon, private val bpe: Bpe) {
     /** Tokens that start a word, per mode, for normalizing. */
     private val starters: Array<IntArray>
 
+    /** Every token an entry's score reads, per mode (the starters and a few more, like " '"). */
+    private val used = arrayOf(IntArray(0), IntArray(0))
+
+    /** exp of the log-probabilities of [used], filled per call (one exp per token, not per spelling). */
+    private val ex = DoubleArray(bpe.size)
+
     init {
         val spaced = ArrayList<Int>()
         val bare = ArrayList<Int>()
@@ -81,6 +87,13 @@ class WordScores(private val lex: Lexicon, private val bpe: Bpe) {
             val k = known[mode].copyOf(n)
             for (i in mapped until n) k[i] = ft[i] >= 0 || single[mode].count(i) > 0
             known[mode] = k
+            val u = BooleanArray(bpe.size)
+            for (t in starters[mode]) u[t] = true
+            for (i in 0 until n) {
+                if (ft[i] >= 0) u[ft[i]] = true
+                single[mode].forEach(i) { t -> u[t] = true }
+            }
+            used[mode] = u.indices.filter { u[it] }.toIntArray()
         }
         mapped = n
     }
@@ -93,8 +106,10 @@ class WordScores(private val lex: Lexicon, private val bpe: Bpe) {
     fun probabilities(logProbs: FloatArray, spaced: Boolean, n: Int = lex.size): FloatArray {
         sync(n)
         val mode = if (spaced) 0 else 1
+        val ex = ex
+        for (t in used[mode]) ex[t] = exp(logProbs[t].toDouble())
         var z = 0.0
-        for (t in starters[mode]) z += exp(logProbs[t].toDouble())
+        for (t in starters[mode]) z += ex[t]
         val inv = if (z > 0) 1.0 / z else 0.0
         val out = FloatArray(mapped)
         val s = single[mode]
@@ -102,8 +117,8 @@ class WordScores(private val lex: Lexicon, private val bpe: Bpe) {
         val sh = share[mode]
         for (i in 0 until mapped) {
             var p = 0.0
-            s.forEach(i) { t -> p += exp(logProbs[t].toDouble()) }
-            if (ft[i] >= 0) p += exp(logProbs[ft[i]].toDouble()) * sh[i]
+            s.forEach(i) { t -> p += ex[t] }
+            if (ft[i] >= 0) p += ex[ft[i]] * sh[i]
             out[i] = (p * inv).toFloat()
         }
         return out

@@ -1,12 +1,11 @@
 package io.github.theepicflyer.butterfly.lm
 
 import io.github.theepicflyer.butterfly.decoder.DecoderAccuracyTest
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
-import kotlin.math.abs
-import kotlin.math.exp
 
 class LanguageModelTest {
     @Before
@@ -15,15 +14,10 @@ class LanguageModelTest {
     private fun ids(text: String) = TestModel.model.let { intArrayOf(it.bos) + it.bpe.encode(text) }
 
     /**
-     * Largest difference in probability. The model computes in int8 and one token at a time
-     * takes another kernel than several, so the cache changes probabilities by up to about 0.02.
+     * Extending, editing and shortening the text reuse what was read and give exactly the same
+     * result as reading it from scratch: the runtime does the same arithmetic per token whether
+     * it reads one or several.
      */
-    private fun maxDiff(a: FloatArray, b: FloatArray): Float {
-        assertEquals(a.size, b.size)
-        return a.indices.maxOf { abs(exp(a[it]) - exp(b[it])) }
-    }
-
-    /** Extending, editing and shortening the text reuse what was read and give the same result. */
     @Test
     fun cacheGivesTheSameAsAFreshRun() {
         val m = TestModel.model
@@ -37,11 +31,7 @@ class LanguageModelTest {
             var common = 0
             while (common < minOf(prev.size, cur.size) && prev[common] == cur[common]) common++
             assertEquals(t, cur.size - minOf(common, cur.size - 1), m.lastRun)
-            assertTrue("$t: ${maxDiff(fresh[i], lp)}", maxDiff(fresh[i], lp) < 0.05f)
-            // The same top token, unless two are about tied ("See you in" a / the, tuned model).
-            val top = fresh[i].indices.maxBy { fresh[i][it] }
-            val cachedTop = lp.indices.maxBy { lp[it] }
-            assertTrue(t, cachedTop == top || exp(fresh[i][top]) - exp(fresh[i][cachedTop]) < 0.05f)
+            assertArrayEquals(t, fresh[i], lp, 0f)
             prev = cur
         }
         m.next(ids("See you in a bit"))
@@ -99,6 +89,6 @@ class LanguageModelTest {
         t = System.nanoTime()
         repeat(reps) { m.next(ids("$text on")); m.next(ids(text)) }
         val step = (System.nanoTime() - t) / 1e6 / (2 * reps)
-        println("${ids(text).size} tokens from scratch: %.1f ms; one token with the cache: %.1f ms (desktop, 4 threads)".format(scratch, step))
+        println("${ids(text).size} tokens from scratch: %.1f ms; one token with the cache: %.1f ms (desktop, plain kernel)".format(scratch, step))
     }
 }

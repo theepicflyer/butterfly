@@ -10,13 +10,13 @@ plugins {
 
 // The language model package. It isn't in the APK: Settings links to this file and imports it
 // after the browser downloads it, and only a file with this SHA-256 is accepted. Unit tests
-// download it to ~/.cache/butterfly-lm and unpack it into build/lm. Fine-tuned by tools/lm/train_lm.py,
-// packaged by tools/lm/build_lm.py.
-val lmName = "butterfly-lm-2"
-val lmLabel = "SmolLM2 135M, tuned"
-val lmUrl = "https://github.com/theepicflyer/butterfly/releases/download/lm-2/$lmName.zip"
-val lmSha256 = "0104f341794ffcf1fb7be5b155b84b7eb4717835e96e18ad033c67971655ef9e"
-val lmBytes = 168_025_106L
+// download it to ~/.cache/butterfly-lm and unpack it into build/lm. Distilled by
+// tools/lm/distill_lm.py, packaged by tools/lm/build_lm.py.
+val lmName = "butterfly-lm-3"
+val lmLabel = "Butterfly 16M"
+val lmUrl = "https://github.com/theepicflyer/butterfly/releases/download/lm-3/$lmName.zip"
+val lmSha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+val lmBytes = 0L
 
 val lmZip = File(System.getProperty("user.home"), ".cache/butterfly-lm/$lmName.zip")
 val lmDir = layout.buildDirectory.dir("lm/$lmName")
@@ -58,6 +58,23 @@ val unpackLm by tasks.registering(Copy::class) {
     into(lmDir)
 }
 
+// The model runtime (src/main/cpp) built for this machine, so unit tests run the real model. The
+// plain kernel gives the same bits as the phone's dot-product kernel (see lm.c). Linux only (CI
+// and the owner's machine): another OS needs its own include directory and library name.
+val hostLm = layout.buildDirectory.file("host-lm/libbutterflylm.so")
+val buildHostLm by tasks.registering(Exec::class) {
+    val src = file("src/main/cpp")
+    val jdk = System.getProperty("java.home")
+    inputs.dir(src)
+    outputs.file(hostLm)
+    doFirst { hostLm.get().asFile.parentFile.mkdirs() }
+    commandLine(
+        "cc", "-O3", "-march=native", "-ffp-contract=off", "-shared", "-fPIC",
+        "-I$jdk/include", "-I$jdk/include/linux",
+        "$src/lm.c", "$src/lm_dot.c", "$src/lm_jni.c", "-o", hostLm.get().asFile.path, "-lm",
+    )
+}
+
 android {
     namespace = "io.github.theepicflyer.butterfly"
     compileSdk = 36
@@ -69,7 +86,7 @@ android {
         versionCode = 31
         versionName = "0.14.6"
 
-        // ONNX Runtime's native library is the bulk of the APK; the phone is arm64.
+        // The model runtime is the only native code: 64-bit ARM, every phone since about 2015.
         ndk { abiFilters += "arm64-v8a" }
 
         buildConfigField("String", "LM_NAME", "\"$lmName\"")
@@ -82,6 +99,15 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    // The language model runtime (src/main/cpp).
+    ndkVersion = "28.2.13676358"
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
     }
 
     signingConfigs {
@@ -121,7 +147,8 @@ android {
             System.getProperty("replay")?.let { r -> it.systemProperty("replay", r) }
             System.getProperty("explain")?.let { x -> it.systemProperty("explain", x) }
             System.getProperty("promo")?.let { x -> it.systemProperty("promo", x) }
-            it.dependsOn(unpackLm)
+            it.dependsOn(unpackLm, buildHostLm)
+            it.systemProperty("lm.native", hostLm.get().asFile.path)
             // -Dlm.dir=/path/to/unpacked/package and -Dlm.zip=... test another model package.
             it.systemProperty("lm.dir", System.getProperty("lm.dir") ?: lmDir.get().asFile.path)
             it.systemProperty("lm.zip", System.getProperty("lm.zip") ?: lmZip.path)
@@ -133,14 +160,7 @@ kotlin {
     compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
 }
 
-// Unit tests run the real model with the desktop ONNX Runtime, not the Android one.
-configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }.configureEach {
-    exclude(group = "com.microsoft.onnxruntime", module = "onnxruntime-android")
-}
-
 dependencies {
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
-    testImplementation("com.microsoft.onnxruntime:onnxruntime:1.32.0")
     // The settings screen uses Compose; the keyboard itself is plain Views.
     implementation(platform("androidx.compose:compose-bom:2026.03.01"))
     implementation("androidx.compose.material3:material3")
