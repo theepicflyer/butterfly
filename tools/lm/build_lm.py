@@ -42,7 +42,8 @@ model.bin is {name}: {origin}
 Every weight matrix is stored in 8 bits (blocks of 32 values with a 16-bit scale) for the app's
 own runtime. tokens.txt and merges.txt are SmolLM2's tokenizer (Apache License 2.0).
 
-Built by tools/lm/build_lm.py in https://github.com/theepicflyer/butterfly.
+Built by tools/lm/build_lm.py in https://github.com/theepicflyer/butterfly. How it was made and
+tested: https://github.com/theepicflyer/butterfly/blob/main/docs/language-model.md
 """
 
 ORIGIN = "https://huggingface.co/{base}, under the Apache License 2.0 (LICENSE.txt).\n"
@@ -65,14 +66,16 @@ The larger model (the teacher) is {teacher}: {teacher_origin}
 CREDITS = {
     "wildchat": "WildChat-4.8M by Ai2 (huggingface.co/datasets/allenai/WildChat-4.8M), ODC-BY 1.0:\n"
                 "    English user messages to a chatbot",
-    "soda": "SODA by Ai2 (huggingface.co/datasets/allenai/soda), CC BY 4.0: turns of its dialogues",
+    "soda": "SODA by Ai2 (huggingface.co/datasets/allenai/soda), CC BY 4.0: turns of its dialogues,\n"
+            "    which its authors generated with InstructGPT",
     "oasst2": "oasst2 by OpenAssistant (huggingface.co/datasets/OpenAssistant/oasst2), Apache 2.0:\n"
               "    English user messages",
     "hh": "hh-rlhf by Anthropic (huggingface.co/datasets/Anthropic/hh-rlhf), MIT: the human turns of\n"
           "    the helpful-* sets",
     "taskmaster": "Taskmaster-1/2/3 by Google (github.com/google-research-datasets/Taskmaster), CC BY 4.0:\n"
                   "    user turns",
-    "fineweb": "FineWeb by Hugging Face (huggingface.co/datasets/HuggingFaceFW/fineweb), ODC-BY 1.0:\n"
+    "fineweb": "FineWeb by Hugging Face (huggingface.co/datasets/HuggingFaceFW/fineweb), ODC-BY 1.0\n"
+               "    (its use also subject to Common Crawl's Terms of Use, commoncrawl.org/terms-of-use):\n"
                "    the starts of web pages",
 }
 

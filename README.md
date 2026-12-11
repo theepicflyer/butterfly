@@ -55,7 +55,7 @@ Butterfly is built for the Pixel 10 Pro Fold and types English only. Add the lan
 
 ## How it's built
 
-Butterfly is written in Kotlin, with plain Android Views for the keyboard and Jetpack Compose for settings. Swipes go through its own decoder, which matches each thumb's path against a 59,000-word dictionary from [wordfreq](https://github.com/rspeer/wordfreq). The language model is a small model distilled from [SmolLM2 135M](https://huggingface.co/HuggingFaceTB/SmolLM2-135M) fine-tuned on messages, and runs on Butterfly's own few hundred lines of C. Robolectric tests drive the real keyboard and render the screenshots and video above (`tools/make_promo.sh`).
+Butterfly is written in Kotlin, with plain Android Views for the keyboard and Jetpack Compose for settings. Swipes go through its own decoder, which matches each thumb's path against a 59,000-word dictionary from [wordfreq](https://github.com/rspeer/wordfreq). The language model is a small model [distilled](docs/language-model.md) from [SmolLM2 135M](https://huggingface.co/HuggingFaceTB/SmolLM2-135M) fine-tuned on messages, and runs on Butterfly's own few hundred lines of C. Robolectric tests drive the real keyboard and render the screenshots and video above (`tools/make_promo.sh`).
 
 ```
 ./gradlew testDebugUnitTest   # tests, needs JDK 17+, Android SDK platform 36, the NDK and a C compiler
@@ -64,6 +64,6 @@ Butterfly is written in Kotlin, with plain Android Views for the keyboard and Je
 
 ## License and credits
 
-Butterfly is licensed under the [Apache License 2.0](LICENSE). It bundles the [wordfreq](https://github.com/rspeer/wordfreq) word list by Robyn Speer (CC BY-SA 4.0), [Google Sans Flex](https://github.com/googlefonts/googlesans-flex), [Material Symbols](https://github.com/google/material-design-icons), Unicode emoji data and word pairs from [wordsegment](https://github.com/grantjenks/python-wordsegment). [NOTICE](NOTICE) lists their licenses and the language model's training data.
+Butterfly is licensed under the [Apache License 2.0](LICENSE). It bundles the [wordfreq](https://github.com/rspeer/wordfreq) word list by Robyn Speer (CC BY-SA 4.0), [Google Sans Flex](https://github.com/googlefonts/googlesans-flex), [Material Symbols](https://github.com/google/material-design-icons), Unicode emoji data and word pairs from [wordsegment](https://github.com/grantjenks/python-wordsegment). The optional language model builds on [SmolLM2](https://huggingface.co/HuggingFaceTB/SmolLM2-135M) by Hugging Face (Apache 2.0) and was trained on openly licensed text from Ai2, Hugging Face, Google, Anthropic and OpenAssistant: [how it was made](docs/language-model.md). [NOTICE](NOTICE) lists all licenses.
 
 Inspired by KeyMonk (two-thumb swiping) and Minuum (one-row letters).

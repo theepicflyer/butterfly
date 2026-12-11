@@ -42,14 +42,17 @@ its token table started from SmolLM2's. butterfly-lm-2 is SmolLM2-135M
 Apache License 2.0, fine-tuned by tools/lm/train_lm.py. Both were trained on
 text from WildChat-4.8M (https://huggingface.co/datasets/allenai/WildChat-4.8M,
 Ai2, ODC-BY 1.0), SODA (https://huggingface.co/datasets/allenai/soda, Ai2, CC
-BY 4.0), FineWeb (https://huggingface.co/datasets/HuggingFaceFW/fineweb,
-Hugging Face, ODC-BY 1.0), Taskmaster-1/2/3
+BY 4.0; dialogues its authors generated with InstructGPT), FineWeb
+(https://huggingface.co/datasets/HuggingFaceFW/fineweb, Hugging Face, ODC-BY
+1.0, its use also subject to Common Crawl's Terms of Use,
+https://commoncrawl.org/terms-of-use), Taskmaster-1/2/3
 (https://github.com/google-research-datasets/Taskmaster, Google, CC BY 4.0),
 hh-rlhf (https://huggingface.co/datasets/Anthropic/hh-rlhf, Anthropic, MIT) and
 oasst2 (https://huggingface.co/datasets/OpenAssistant/oasst2, OpenAssistant,
 Apache 2.0). tools/lm/build_lm.py stores it in 8 bits for the app's own
 runtime (app/src/main/cpp). The package carries its license (LICENSE.txt) and
-a README.txt that says where the model comes from and credits the data. The
+a README.txt that says where the model comes from and credits the data;
+docs/language-model.md describes how it was made and tested. The
 earlier packages (butterfly-lm-1.zip, the stock SmolLM2-135M, and
 butterfly-lm-2.zip) were ONNX models for ONNX Runtime, which the app no longer
 includes.
