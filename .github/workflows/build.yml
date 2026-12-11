@@ -2,7 +2,9 @@ name: CI
 
 # Pull requests and pushes to main: tests and the APK build run as separate jobs,
 # in parallel. Pushes to main also publish a GitHub release for a new versionName
-# (tag v<versionName>, APK attached), once both jobs pass.
+# (tag v<versionName>, APK attached), once both jobs pass. On a pull request, main's
+# screenshots are rendered too, and the `visuals` job puts what changed into the PR's
+# description (tools/pr_visuals.py).
 on:
   push:
     branches: [main]
@@ -36,6 +38,88 @@ jobs:
           restore-keys: butterfly-lm-
       - name: Test
         run: ./gradlew testDebugUnitTest --console=plain
+      # The Robolectric screenshots and animation frames, for a look and for the PR's visuals.
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: screenshots
+          path: app/build/screenshots
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Pull requests: the same tests on main as it is now (the first parent of the PR's merge
+  # commit, which is what the test job checks out), so the visuals job has a "before".
+  # Test failures here don't matter; only the screenshots are used.
+  screenshots-main:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - run: git checkout --detach HEAD^1
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: true
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/butterfly-lm
+          key: butterfly-lm-${{ hashFiles('app/build.gradle.kts') }}
+          restore-keys: butterfly-lm-
+      - name: Test main
+        run: ./gradlew testDebugUnitTest --console=plain --continue || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshots-main
+          path: app/build/screenshots
+          if-no-files-found: ignore
+          retention-days: 3
+
+  # Pull requests from this repo (a fork's token can't write): the screenshots and animations
+  # that differ from main, before and after, go to the pr-visuals branch, and a section of the
+  # PR description shows them, replaced on every push.
+  visuals:
+    needs: [test, screenshots-main]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # to push the pr-visuals branch
+      pull-requests: write # to edit the description
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ github.event.pull_request.number }}
+      DEST: run-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: screenshots
+          path: ${{ runner.temp }}/after
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: screenshots-main
+          path: ${{ runner.temp }}/before
+      - run: pip install --quiet pillow
+      - name: Compare with main
+        run: |
+          python3 tools/pr_visuals.py render --before "$RUNNER_TEMP/before" --after "$RUNNER_TEMP/after" \
+            --out "$RUNNER_TEMP/visuals" --sha "${{ github.event.pull_request.head.sha }}" \
+            --base-url "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/pr-visuals/pr-$PR/$DEST" \
+            > "$RUNNER_TEMP/section.md"
+          cat "$RUNNER_TEMP/section.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish to the pr-visuals branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          python3 tools/pr_visuals.py publish --pr "$PR" --dir "$RUNNER_TEMP/visuals" --dest "$DEST"
+      - name: Update the PR description
+        run: python3 tools/pr_visuals.py body --pr "$PR" --section "$RUNNER_TEMP/section.md"
 
   build:
     runs-on: ubuntu-latest
