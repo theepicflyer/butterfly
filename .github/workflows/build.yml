@@ -30,7 +30,8 @@ jobs:
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
       # The language model package the model's tests use (Gradle's downloadLm fetches it from
-      # the lm-1 release and checks its SHA-256; without it those tests are skipped).
+      # its release, lmUrl in app/build.gradle.kts, and checks its SHA-256; without it those
+      # tests are skipped).
       - uses: actions/cache@v4
         with:
           path: ~/.cache/butterfly-lm

@@ -53,8 +53,12 @@ tools/lm/train_lm.py on {tokens:.0f} million tokens of short texts, one message 
 """
 
 DISTILLED = """a {params:.1f} million parameter model trained by tools/lm/distill_lm.py to
-predict what {teacher} predicts ({teacher_origin}), on {tokens:.0f} million tokens of short texts, one message each, from:
-{sources}No text from them is included in the package.
+predict what a larger model predicts, on {tokens:.0f} million tokens of short texts, one message
+each, from:
+{sources}No text from them is included in the package. Its token table started from the larger
+model's.
+
+The larger model (the teacher) is {teacher}: {teacher_origin}
 """
 
 # Training data, by prep_data.py's source names.

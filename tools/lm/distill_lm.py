@@ -10,10 +10,13 @@ teacher's whole next-token distribution (cross-entropy against it, which is the 
 plus the teacher's entropy), mixed with a little of the plain next-token loss (--alpha is the
 teacher's weight). Same tokenizer, same data and format as train_lm.py (BOS + one text + EOS).
 
+Several students can train at once (--student NAME:dim=384,layers=16,... repeated, each in
+OUT_DIR/NAME): they see the same batches and share the teacher's forward pass, which is most of
+the work for students this small.
+
 Evaluates like train_lm.py (top-1/top-3 next word among one-token dictionary words, BST and SODA)
-every --eval-every steps; keeps the best by the mean BST top-3 in OUT_DIR/best.pt and the last in
-OUT_DIR/last.pt (weights, config, train info), which build_lm.py packages. Resumes from
-OUT_DIR/ckpt.pt.
+every --eval-every steps; keeps the best by the mean BST top-3 in best.pt and the last in last.pt
+(weights, config, train info), which build_lm.py packages. Resumes from OUT_DIR/ckpt.pt.
 """
 import argparse
 import json
@@ -86,32 +89,37 @@ class KD(torch.autograd.Function):
         return dh, dw, None, None, None
 
 
-def kd_loss(student, teacher, x, m, alpha, chunk=4096):
-    """Summed loss over the real tokens of x, the KL and next-token parts (floats, for the log),
-    and the count. Positions go through the output layer in chunks of a fixed size (the last one
-    padded), so the compiled loss sees one shape."""
-    with torch.autocast("cuda", dtype=torch.bfloat16):
-        with torch.no_grad():
-            ht = teacher.model(input_ids=x).last_hidden_state.reshape(-1, teacher.config.hidden_size)
-        hs = student.hidden(x)
-        hs = hs.reshape(-1, hs.size(-1)).to(torch.bfloat16)
+def targets(teacher, x, m, chunk=4096):
+    """The teacher's logits for every position of x, in chunks of a fixed size (the last one
+    padded, so the compiled loss sees one shape), and the next tokens (-100 where none)."""
+    with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
+        ht = teacher.model(input_ids=x).last_hidden_state.reshape(-1, teacher.config.hidden_size)
         t = torch.full_like(x, -100)
         t[:, :-1] = torch.where(m[:, 1:], x[:, 1:], -100)
         t = t.reshape(-1)
-        n = hs.size(0)
-        pad = (-n) % chunk
+        pad = (-t.size(0)) % chunk
         if pad:
-            hs = F.pad(hs, (0, 0, 0, pad))
             ht = F.pad(ht, (0, 0, 0, pad))
             t = F.pad(t, (0, pad), value=-100)
-        w, wt = student.emb.weight, teacher.lm_head.weight
+        wt = teacher.lm_head.weight
+        tls = [ht[i:i + chunk] @ wt.t() for i in range(0, ht.size(0), chunk)]
+    return tls, t, pad
+
+
+def kd_loss(student, x, tls, t, pad, alpha, chunk=4096):
+    """The student's summed loss over the real tokens of x, and its KL and next-token parts
+    (floats, for the log)."""
+    with torch.autocast("cuda", dtype=torch.bfloat16):
+        hs = student.hidden(x)
+        hs = hs.reshape(-1, hs.size(-1)).to(torch.bfloat16)
+        if pad:
+            hs = F.pad(hs, (0, 0, 0, pad))
         total, kl, ce = 0.0, 0.0, 0.0
-        for i in range(0, hs.size(0), chunk):
-            with torch.no_grad():
-                tl = ht[i:i + chunk] @ wt.t()
-            l, k, c = KD.apply(hs[i:i + chunk], w, tl, t[i:i + chunk], alpha)
+        for j, tl in enumerate(tls):
+            i = j * chunk
+            l, k, c = KD.apply(hs[i:i + chunk], student.emb.weight, tl, t[i:i + chunk], alpha)
             total, kl, ce = total + l, kl + k, ce + c
-    return total, float(kl), float(ce), int(m[:, 1:].sum())
+    return total, float(kl), float(ce)
 
 
 class StudentEval(Eval):
@@ -173,6 +181,21 @@ def init_table(student, teacher):
         student.emb.weight.copy_(table)
 
 
+SHAPE = ("dim", "layers", "heads", "kv_heads", "ffn", "rank")
+
+
+def parse_student(spec, a):
+    """NAME:dim=384,layers=12,... (unset keys from the command line's --dim etc.)."""
+    name, _, rest = spec.partition(":")
+    shape = {k: getattr(a, k) for k in SHAPE}
+    for kv in filter(None, rest.split(",")):
+        k, v = kv.split("=")
+        if k not in shape:
+            raise SystemExit(f"--student {spec}: unknown {k} (one of {', '.join(SHAPE)})")
+        shape[k] = int(v)
+    return name, shape
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("data")
@@ -184,6 +207,9 @@ def main():
     ap.add_argument("--kv-heads", type=int, default=2)
     ap.add_argument("--ffn", type=int, default=768)
     ap.add_argument("--rank", type=int, default=0, help="columns of the token table (0: the model width)")
+    ap.add_argument("--student", action="append", default=[],
+                    help="NAME:dim=..,layers=..,heads=..,kv_heads=..,ffn=..,rank=.. (others from the options above); "
+                         "repeat to train several on the same batches and teacher pass, each in OUT_DIR/NAME")
     ap.add_argument("--pca-init", action="store_true", help="start the token table from the teacher's")
     ap.add_argument("--mix", default="soda=0.35,wildchat=0.32,fineweb=0.23,taskmaster=0.05,hh=0.03,oasst2=0.02")
     ap.add_argument("--tokens", type=float, default=1e9)
@@ -195,6 +221,7 @@ def main():
     ap.add_argument("--wd", type=float, default=0.1)
     ap.add_argument("--alpha", type=float, default=0.9, help="weight of the teacher's distribution")
     ap.add_argument("--eval-every", type=int, default=1000)
+    ap.add_argument("--keep-every", type=int, default=0, help="also keep the weights at every this many steps")
     ap.add_argument("--eval", default=os.environ.get("BUTTERFLY_EVAL", "eval.json"))
     ap.add_argument("--assets", default=os.path.join(HERE, "../../app/src/main/assets"))
     ap.add_argument("--seed", type=int, default=1)
@@ -205,6 +232,9 @@ def main():
     torch.cuda.set_per_process_memory_fraction(0.85)
     torch.manual_seed(a.seed)
     random.seed(a.seed)
+    specs = [parse_student(sp, a) for sp in a.student] or [("", {k: getattr(a, k) for k in SHAPE})]
+    if len({n for n, _ in specs}) != len(specs):
+        raise SystemExit("--student names must differ")
     os.makedirs(a.out, exist_ok=True)
     mix = {k: float(v) for k, v in (kv.split("=") for kv in a.mix.split(","))}
     tok = AutoTokenizer.from_pretrained(a.teacher)
@@ -212,13 +242,21 @@ def main():
     teacher.config.use_cache = False
     for p in teacher.parameters():
         p.requires_grad_(False)
-    c = Config.make(vocab=teacher.config.vocab_size, dim=a.dim, layers=a.layers, heads=a.heads, kv_heads=a.kv_heads,
-                    ffn=a.ffn, rank=a.rank)
-    student = Student(c).cuda()
-    if a.pca_init:
-        init_table(student, teacher)
-    print(f"student {dict(c)}: {student.size() / 1e6:.2f}M parameters "
-          f"(table {student.emb.weight.numel() / 1e6:.2f}M)", flush=True)
+    runs = []
+    for name, shape in specs:
+        c = Config.make(vocab=teacher.config.vocab_size, **shape)
+        st = Student(c).cuda()
+        if a.pca_init:
+            init_table(st, teacher)
+        d = os.path.join(a.out, name) if name else a.out
+        os.makedirs(d, exist_ok=True)
+        print(f"student {name or a.out} {dict(c)}: {st.size() / 1e6:.2f}M parameters "
+              f"(table {st.emb.weight.numel() / 1e6:.2f}M)", flush=True)
+        decay = [p for p in st.parameters() if p.dim() >= 2]
+        no_decay = [p for p in st.parameters() if p.dim() < 2]
+        opt = torch.optim.AdamW([{"params": decay, "weight_decay": a.wd}, {"params": no_decay, "weight_decay": 0.0}],
+                                lr=a.lr, betas=(0.9, 0.95), eps=1e-8, fused=True)
+        runs.append(dict(name=name, config=c, model=st, opt=opt, dir=d, best=-1.0, log=open(f"{d}/log.jsonl", "a")))
     bos = tok.bos_token_id if tok.bos_token_id is not None else 0
     ev = StudentEval(tok, a.eval, a.assets)
     if a.eval_teacher:
@@ -228,32 +266,37 @@ def main():
     resume = torch.load(ckpt, weights_only=False) if os.path.exists(ckpt) else None
     data = Data(a.data, mix, a.seed + (resume["step"] if resume else 0))
 
-    decay = [p for n, p in student.named_parameters() if p.dim() >= 2]
-    no_decay = [p for n, p in student.named_parameters() if p.dim() < 2]
-    opt = torch.optim.AdamW([{"params": decay, "weight_decay": a.wd}, {"params": no_decay, "weight_decay": 0.0}],
-                            lr=a.lr, betas=(0.9, 0.95), eps=1e-8, fused=True)
-    if a.compile:
-        student.hidden = torch.compile(student.hidden, dynamic=True)
-        teacher.model = torch.compile(teacher.model, dynamic=True)
-
     info = dict(teacher=a.teacher, mix=mix, lr=a.lr, alpha=a.alpha, seed=a.seed, budget=a.budget, accum=a.accum)
-    log = open(f"{a.out}/log.jsonl", "a")
 
-    def save(path, step, seen):
-        torch.save({"config": dict(c), "model": student.state_dict(), "info": dict(info, step=step, tokens=seen)}, path + ".tmp")
+    def save(run, path, step, seen):
+        torch.save({"config": dict(run["config"]), "model": run["model"].state_dict(),
+                    "info": dict(info, step=step, tokens=seen)}, path + ".tmp")
         os.replace(path + ".tmp", path)
 
     if resume:
-        student.load_state_dict(resume["model"])
-        opt.load_state_dict(resume["opt"])
-        step, seen, best = resume["step"], resume["seen"], resume["best"]
+        # One student: the old layout ("model", "opt", "best"); several: one entry per name.
+        states = resume["students"] if "students" in resume else {"": resume}
+        for run in runs:
+            s = states[run["name"]]
+            run["model"].load_state_dict(s["model"])
+            run["opt"].load_state_dict(s["opt"])
+            run["best"] = s["best"]
+        step, seen = resume["step"], resume["seen"]
         print(f"resumed at step {step}, {seen / 1e6:.1f}M tokens", flush=True)
-        del resume
+        del resume, states
     else:
         step = seen = 0
-        best = -1.0
+    if a.compile:
+        for run in runs:
+            run["model"].hidden = torch.compile(run["model"].hidden, dynamic=True)
+        teacher.model = torch.compile(teacher.model, dynamic=True)
+    students = [run["model"] for run in runs]
     t0 = time.time()
-    win = dict(tokens=0, loss=0.0, kl=0.0, ce=0.0, n=0, gnorm=0.0)
+
+    def fresh():
+        return dict(tokens=0, n=0, per=[dict(loss=0.0, kl=0.0, ce=0.0, gnorm=0.0) for _ in runs])
+
+    win = fresh()
     micro = data.batches(a.budget)
     while True:
         frac = seen / a.tokens
@@ -261,59 +304,76 @@ def main():
             lr = a.lr * (step + 1) / a.warmup
         else:
             lr = a.lr * (a.min_lr + (1 - a.min_lr) * 0.5 * (1 + math.cos(math.pi * min(frac, 1.0))))
-        for g in opt.param_groups:
-            g["lr"] = lr
+        for run in runs:
+            for g in run["opt"].param_groups:
+                g["lr"] = lr
         parts = [collate(next(micro)) for _ in range(a.accum)]
         n_real = sum(int(m.sum()) - len(m) for _, m in parts)
-        step_loss = step_kl = step_ce = 0.0
+        sums = [[0.0, 0.0, 0.0] for _ in runs]
         for x, m in parts:
-            total, kl, ce, n = kd_loss(student, teacher, x.cuda(non_blocking=True), m.cuda(non_blocking=True), a.alpha)
-            (total / n_real).backward()
-            step_loss += float(total.detach()) / n_real
-            step_kl += kl / n_real
-            step_ce += ce / n_real
-        gnorm = float(torch.nn.utils.clip_grad_norm_(student.parameters(), 1.0))
-        if not math.isfinite(step_loss) or not math.isfinite(gnorm):
-            print(f"step {step}: loss {step_loss}, grad norm {gnorm}: skipped", flush=True)
-            opt.zero_grad(set_to_none=True)
-            continue
-        opt.step()
-        opt.zero_grad(set_to_none=True)
+            x, m = x.cuda(non_blocking=True), m.cuda(non_blocking=True)
+            tls, t, pad = targets(teacher, x, m)
+            # One student at a time, so only one holds its activations.
+            for st, acc in zip(students, sums):
+                total, kl, ce = kd_loss(st, x, tls, t, pad, a.alpha)
+                (total / n_real).backward()
+                acc[0] += float(total.detach()) / n_real
+                acc[1] += kl / n_real
+                acc[2] += ce / n_real
+            del tls
+        for run, (loss, kl, ce), w in zip(runs, sums, win["per"]):
+            gnorm = float(torch.nn.utils.clip_grad_norm_(run["model"].parameters(), 1.0))
+            if not math.isfinite(loss) or not math.isfinite(gnorm):
+                print(f"step {step} {run['name']}: loss {loss}, grad norm {gnorm}: skipped", flush=True)
+            else:
+                run["opt"].step()
+            run["opt"].zero_grad(set_to_none=True)
+            w["loss"] += loss
+            w["kl"] += kl
+            w["ce"] += ce
+            w["gnorm"] = max(w["gnorm"], gnorm)
         seen += n_real
         step += 1
         win["tokens"] += n_real
-        win["loss"] += step_loss
-        win["kl"] += step_kl
-        win["ce"] += step_ce
         win["n"] += 1
-        win["gnorm"] = max(win["gnorm"], gnorm)
         if step % 100 == 0:
             dt = time.time() - t0
             k = win["n"]
-            print(f"step {step} tokens {seen / 1e6:.1f}M loss {win['loss'] / k:.3f} kl {win['kl'] / k:.3f} "
-                  f"ce {win['ce'] / k:.3f} lr {lr:.2e} max grad norm {win['gnorm']:.2f} {win['tokens'] / dt:.0f} tok/s "
+            each = " | ".join(f"{run['name'] + ' ' if run['name'] else ''}loss {w['loss'] / k:.3f} kl {w['kl'] / k:.3f} "
+                              f"ce {w['ce'] / k:.3f} max grad norm {w['gnorm']:.2f}" for run, w in zip(runs, win["per"]))
+            print(f"step {step} tokens {seen / 1e6:.1f}M {each} lr {lr:.2e} {win['tokens'] / dt:.0f} tok/s "
                   f"GPU memory {torch.cuda.max_memory_allocated() / 2**30:.1f} GB "
                   f"epochs {[s['epochs'] for s in data.src.values()]}", flush=True)
             t0 = time.time()
-            win = dict(tokens=0, loss=0.0, kl=0.0, ce=0.0, n=0, gnorm=0.0)
+            win = fresh()
         done = seen >= a.tokens
         if step % a.eval_every == 0 or done:
-            r = ev.run(student, bos)
-            r.update(step=step, tokens=seen)
-            print(json.dumps(r), flush=True)
-            log.write(json.dumps(r) + "\n")
-            log.flush()
-            if score(r) > best:
-                best = score(r)
-                save(f"{a.out}/best.pt", step, seen)
-                print(f"saved best ({best:.2f})", flush=True)
-            torch.save({"model": student.state_dict(), "opt": opt.state_dict(), "step": step, "seen": seen,
-                        "best": best}, ckpt + ".tmp")
+            for run in runs:
+                r = ev.run(run["model"], bos)
+                r.update(step=step, tokens=seen)
+                if run["name"]:
+                    r["student"] = run["name"]
+                print(json.dumps(r), flush=True)
+                run["log"].write(json.dumps(r) + "\n")
+                run["log"].flush()
+                if score(r) > run["best"]:
+                    run["best"] = score(r)
+                    save(run, f"{run['dir']}/best.pt", step, seen)
+                    print(f"saved best {run['name']} ({run['best']:.2f})", flush=True)
+                if a.keep_every and step % a.keep_every == 0:
+                    save(run, f"{run['dir']}/step{step}.pt", step, seen)
+            if len(runs) == 1 and not runs[0]["name"]:
+                state = {"model": runs[0]["model"].state_dict(), "opt": runs[0]["opt"].state_dict(), "best": runs[0]["best"]}
+            else:
+                state = {"students": {run["name"]: {"model": run["model"].state_dict(), "opt": run["opt"].state_dict(),
+                                                    "best": run["best"]} for run in runs}}
+            torch.save(dict(state, step=step, seen=seen), ckpt + ".tmp")
             os.replace(ckpt + ".tmp", ckpt)
             t0 = time.time()
         if done:
             break
-    save(f"{a.out}/last.pt", step, seen)
+    for run in runs:
+        save(run, f"{run['dir']}/last.pt", step, seen)
 
 
 if __name__ == "__main__":

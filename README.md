@@ -55,15 +55,15 @@ Butterfly is built for the Pixel 10 Pro Fold and types English only. Add the lan
 
 ## How it's built
 
-Butterfly is written in Kotlin, with plain Android Views for the keyboard and Jetpack Compose for settings. Swipes go through its own decoder, which matches each thumb's path against a 59,000-word dictionary from [wordfreq](https://github.com/rspeer/wordfreq). The language model is [SmolLM2 135M](https://huggingface.co/HuggingFaceTB/SmolLM2-135M), fine-tuned on messages and run with [ONNX Runtime](https://onnxruntime.ai). Robolectric tests drive the real keyboard and render the screenshots and video above (`tools/make_promo.sh`).
+Butterfly is written in Kotlin, with plain Android Views for the keyboard and Jetpack Compose for settings. Swipes go through its own decoder, which matches each thumb's path against a 59,000-word dictionary from [wordfreq](https://github.com/rspeer/wordfreq). The language model is a small model distilled from [SmolLM2 135M](https://huggingface.co/HuggingFaceTB/SmolLM2-135M) fine-tuned on messages, and runs on Butterfly's own few hundred lines of C. Robolectric tests drive the real keyboard and render the screenshots and video above (`tools/make_promo.sh`).
 
 ```
-./gradlew testDebugUnitTest   # tests, needs JDK 17+ and Android SDK platform 36
+./gradlew testDebugUnitTest   # tests, needs JDK 17+, Android SDK platform 36, the NDK and a C compiler
 ./gradlew assembleRelease     # app/build/outputs/apk/release/app-release.apk
 ```
 
 ## License and credits
 
-Butterfly is licensed under the [Apache License 2.0](LICENSE). It bundles the [wordfreq](https://github.com/rspeer/wordfreq) word list by Robyn Speer (CC BY-SA 4.0), [Google Sans Flex](https://github.com/googlefonts/googlesans-flex), [Material Symbols](https://github.com/google/material-design-icons), Unicode emoji data, word pairs from [wordsegment](https://github.com/grantjenks/python-wordsegment) and [ONNX Runtime](https://github.com/microsoft/onnxruntime). [NOTICE](NOTICE) lists their licenses and the language model's training data.
+Butterfly is licensed under the [Apache License 2.0](LICENSE). It bundles the [wordfreq](https://github.com/rspeer/wordfreq) word list by Robyn Speer (CC BY-SA 4.0), [Google Sans Flex](https://github.com/googlefonts/googlesans-flex), [Material Symbols](https://github.com/google/material-design-icons), Unicode emoji data and word pairs from [wordsegment](https://github.com/grantjenks/python-wordsegment). [NOTICE](NOTICE) lists their licenses and the language model's training data.
 
 Inspired by KeyMonk (two-thumb swiping) and Minuum (one-row letters).
