@@ -930,10 +930,11 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
             if (learnAllowed && prefs.learn) Core.learn(word, typed = false, userCapitalized = false)
             updateSuggestions()
         } else {
+            val capitalVote = userCapitalized && midSentence(ic)
             ic.commitText(word, 1)
             if (recording) SwipeLog.typed(word)
             if (learnAllowed && prefs.learn) {
-                Core.learn(word, typed = word == composing.toString(), userCapitalized)
+                Core.learn(word, typed = word == composing.toString(), capitalVote)
                 learnPair(ic, word)
             }
             resetWord()
@@ -1195,15 +1196,31 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
     private fun commitWord(ic: InputConnection, autocorrect: Boolean): String {
         val typed = composing.toString()
         val word = (if (autocorrect && !fromGesture) autocorrection(typed, lmResult(afterComposing = false, use = "autocorrect")?.priors) else null) ?: typed
+        val capitalVote = userCapitalized && word == typed && midSentence(ic)
         ic.commitText(word, 1)
         if (word != typed) flashCorrection(ic, typed, word)
         if (recording && !fromGesture) SwipeLog.typed(word)
         if (learnAllowed && prefs.learn && resumed?.startsWith(word) != true) {
-            Core.learn(word, typed = !fromGesture && word == typed, userCapitalized = userCapitalized && word == typed)
+            Core.learn(word, typed = !fromGesture && word == typed, userCapitalized = capitalVote)
             learnPair(ic, word)
         }
         resetWord()
         return word
+    }
+
+    /**
+     * Whether the word being typed follows other words of its sentence, going by the editor's own
+     * text rather than [autoCaps]: shift at a sentence start that auto-capitals missed (a field
+     * without them, or an editor whose text lagged behind) is no wish for a capital mid-sentence.
+     */
+    private fun midSentence(ic: InputConnection): Boolean {
+        val before = ic.getTextBeforeCursor(64, 0)?.toString() ?: return false
+        // The word itself, however much of it the editor shows yet.
+        val text = before.trimEnd { it.isLetterOrDigit() || it == '\'' || it == '’' }
+        val trimmed = text.trimEnd()
+        if ('\n' in text.substring(trimmed.length)) return false
+        val last = trimmed.trimEnd { it in "\"'“‘([{" }.lastOrNull() ?: return false
+        return last !in ".?!…"
     }
 
     /**

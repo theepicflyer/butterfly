@@ -794,6 +794,62 @@ class EditingTest {
         assertEquals("the", Core.lexicon.find("the")!!.display)
     }
 
+    /** Shift then "you" tapped out and a space, [times] times, each after [field]. */
+    private fun shiftTapYou(field: String, times: Int = 2) {
+        repeat(times) {
+            setField(field)
+            ime.onKey(Codes.SHIFT)
+            tap("you")
+            ime.onKey(Codes.SPACE)
+            assertEquals("${field}You ", text)
+        }
+    }
+
+    @Test
+    fun shiftAtASentenceStartIsNoLearnedCapital() {
+        Core.forgetLearned(ime)
+        // A field without automatic capitals: shift at a sentence start is the user's own capital,
+        // but no wish for "You" mid-sentence.
+        edit.inputType = InputType.TYPE_CLASS_TEXT
+        val info = EditorInfo()
+        ime.ic = edit.onCreateInputConnection(info)
+        info.inputType = edit.inputType
+        ime.info = info
+        try {
+            shiftTapYou("Thanks. ")
+            shiftTapYou("")
+            assertEquals("you", Core.lexicon.find("you")!!.display)
+            setField("can ")
+            swipe("you")
+            assertEquals("can you", text)
+        } finally {
+            Core.forgetLearned(ime)
+        }
+    }
+
+    @Test
+    fun typingAWordInLowercaseUndoesALearnedCapital() {
+        Core.forgetLearned(ime)
+        try {
+            // Mid-sentence, twice: learned.
+            shiftTapYou("Thank ")
+            assertEquals("You", Core.lexicon.find("you")!!.display)
+            // Tapped out in lowercase twice: back to the dictionary's "you".
+            repeat(2) {
+                setField("can ")
+                tap("you")
+                ime.onKey(Codes.SPACE)
+                assertEquals("can you ", text)
+            }
+            assertEquals("you", Core.lexicon.find("you")!!.display)
+            setField("can ")
+            swipe("you")
+            assertEquals("can you", text)
+        } finally {
+            Core.forgetLearned(ime)
+        }
+    }
+
     // ---- language model ----
 
     /** Installs the model package as "Import…" does (skipped without it) and waits until it is loaded. */

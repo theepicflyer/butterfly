@@ -124,6 +124,9 @@ object Core {
 
     /** Times a word was typed with a deliberate capital (lowercase key). */
     private val capVotes = HashMap<String, Int>()
+
+    /** Times a word with a learned capital was typed out in lowercase (lowercase key). */
+    private val lowerVotes = HashMap<String, Int>()
     private var dirty = false
     private var blockOffensive = true
 
@@ -180,6 +183,7 @@ object Core {
      *
      * @param typed the word was tapped out (not swiped or corrected)
      * @param userCapitalized the first letter was capitalized with the shift key mid-sentence
+     *   (a word typed in lowercase undoes a capital learned this way)
      */
     fun learn(word: String, typed: Boolean, userCapitalized: Boolean) {
         if (!ready) return
@@ -193,7 +197,20 @@ object Core {
             if (userCapitalized && e.display == lower && w.length > 1 && w.substring(1) == lower.substring(1)) {
                 val votes = (capVotes[lower] ?: 0) + 1
                 capVotes[lower] = votes
-                if (votes >= 2) e.display = w
+                if (votes >= 2) {
+                    e.display = w
+                    lowerVotes.remove(lower)
+                }
+            } else if (typed && w == lower && e.display != e.baseDisplay) {
+                // Typed out in lowercase twice: a learned capital goes again, also one learned by
+                // mistake ("You" from shift at sentence starts the keyboard didn't see as such).
+                val votes = (lowerVotes[lower] ?: 0) + 1
+                lowerVotes[lower] = votes
+                if (votes >= 2) {
+                    e.display = e.baseDisplay
+                    capVotes.remove(lower)
+                    lowerVotes.remove(lower)
+                }
             }
             dirty = true
             return
@@ -229,6 +246,7 @@ object Core {
         val pairs = pairsFile ?: File(context.applicationContext.filesDir, PAIRS_FILE)
         pending.clear()
         capVotes.clear()
+        lowerVotes.clear()
         if (ready) {
             for (i in 0 until lexicon.size) {
                 val e = lexicon[i]
