@@ -9,6 +9,7 @@ import io.github.theepicflyer.butterfly.decoder.GestureDecoder
 import io.github.theepicflyer.butterfly.decoder.KeyGeometry
 import io.github.theepicflyer.butterfly.decoder.Lexicon
 import io.github.theepicflyer.butterfly.decoder.NextWords
+import io.github.theepicflyer.butterfly.decoder.Respeller
 import io.github.theepicflyer.butterfly.decoder.TapCorrector
 import java.io.File
 import java.util.concurrent.Executors
@@ -107,6 +108,7 @@ object Core {
     val decoder = GestureDecoder(lexicon)
     val corrector = TapCorrector(lexicon)
     val nextWords = NextWords(lexicon)
+    val respeller = Respeller(lexicon)
 
     @Volatile
     var ready = false

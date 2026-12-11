@@ -735,6 +735,147 @@ class EditingTest {
         assertEquals("we use Kubernetez ", text)
     }
 
+    /** Puts the cursor at [at] as a tap in the text does, well after the keyboard's last edit. */
+    private fun tapTextAt(at: Int) {
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500))
+        val old = edit.selectionStart
+        edit.setSelection(at)
+        ime.onUpdateSelection(old, old, at, at, -1, -1)
+    }
+
+    private fun shown(): List<String> = child<SuggestionStrip>().shownSlots().map { it.first }
+
+    @Test
+    fun cursorInAWordSuggestsSpellingsAndAPickReplacesTheWholeWord() {
+        setField("especiallly with many subagents")
+        tapTextAt(4) // espe|ciallly
+        assertEquals("especially", child<SuggestionStrip>().bestShown())
+        ime.onSuggestionPicked("especially")
+        assertEquals("especially with many subagents", text)
+        assertEquals("especially".length, edit.selectionStart)
+        // At the start of a sentence the capital stays.
+        setField("Especiallly so")
+        tapTextAt(11) // at its end
+        assertEquals("Especially", child<SuggestionStrip>().bestShown())
+        ime.onSuggestionPicked("Especially")
+        assertEquals("Especially so", text)
+    }
+
+    @Test
+    fun cursorInAKnownWordShowsItFirst() {
+        setField("with many subagents")
+        tapTextAt(6) // m|any
+        assertEquals(shown().toString(), "many", child<SuggestionStrip>().bestShown())
+        // Picking the word itself changes nothing.
+        ime.onSuggestionPicked("many")
+        assertEquals("with many subagents", text)
+        assertEquals(6, edit.selectionStart)
+    }
+
+    @Test
+    fun spaceBarMovingIntoAWordSuggestsSpellings() {
+        setField("see you tomorow")
+        // The space bar moves the cursor with arrow keys; its selection changes come right after
+        // the keyboard's own edit, and still count as the user's.
+        val old = edit.selectionStart
+        ime.onCursorMove(-2)
+        ime.onUpdateSelection(old, old, edit.selectionStart, edit.selectionEnd, -1, -1)
+        assertEquals("tomorrow", child<SuggestionStrip>().bestShown())
+        ime.onSuggestionPicked("tomorrow")
+        assertEquals("see you tomorrow", text)
+    }
+
+    @Test
+    fun typingInsideAWordStillTypesThere() {
+        setField("helo there")
+        tapTextAt(3) // hel|o
+        assertTrue(shown().isNotEmpty())
+        tap("l")
+        assertEquals("hello there", text)
+        // The bar no longer offers spellings for the old word: picking now doesn't replace it.
+        assertFalse("helo" in shown())
+    }
+
+    @Test
+    fun noSpellingsForWordsJoinedToDigitsOrInAddressFields() {
+        setField("abc123 x")
+        tapTextAt(1)
+        assertTrue(shown().isEmpty())
+        setField("tomorow, ")
+        tapTextAt(9) // after the comma and space: not on a word
+        assertFalse("tomorrow" in shown())
+        ime.info!!.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        setField("tomorow")
+        tapTextAt(3)
+        assertTrue(shown().isEmpty())
+    }
+
+    /**
+     * Frames of putting the cursor in a misspelled word and picking the bar's spelling (folded
+     * width), for the PR description. Written to `cursor-word/`.
+     */
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) // real drawing, as in KeyboardViewTest
+    fun cursorWordFrames() {
+        width = 1080
+        relayout()
+        setField("especiallly with many subagents")
+        shadowOf(Looper.getMainLooper()).idle()
+        val strip = child<SuggestionStrip>()
+        val out = File("build/screenshots/cursor-word").apply { deleteRecursively(); mkdirs() }
+        File(out, "fps.txt").writeText("30")
+        val sh = strip.height.toFloat()
+        val w = strip.width
+        val textPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF202124.toInt()
+            textSize = sh * 0.42f
+        }
+        val caret = android.graphics.Paint().apply {
+            color = 0xFF1A73E8.toInt()
+            strokeWidth = sh * 0.04f
+        }
+        val thumb = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0x66000000 }
+        var frame = 0
+        var finger: Pair<Float, Float>? = null
+        fun shot(times: Int = 1) {
+            repeat(times) {
+                val bmp = android.graphics.Bitmap.createBitmap(w, (sh * 3).toInt(), android.graphics.Bitmap.Config.ARGB_8888)
+                val c = android.graphics.Canvas(bmp)
+                c.drawColor(0xFFFFFFFF.toInt())
+                val x0 = sh * 0.4f
+                val base = sh * 1.1f
+                c.drawText(text, x0, base, textPaint)
+                val cx = x0 + textPaint.measureText(text, 0, edit.selectionStart)
+                c.drawLine(cx, base - textPaint.textSize, cx, base + textPaint.textSize * 0.25f, caret)
+                c.save()
+                c.translate(0f, sh * 2)
+                strip.draw(c)
+                c.restore()
+                finger?.let { (fx, fy) -> c.drawCircle(fx, fy + sh * 2, sh * 0.42f, thumb) }
+                File(out, "%03d.png".format(frame++)).outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                bmp.recycle()
+            }
+        }
+        fun touch(action: Int, x: Float, y: Float) {
+            val e = android.view.MotionEvent.obtain(1000, 1000, action, x, y, 0)
+            strip.dispatchTouchEvent(e)
+            e.recycle()
+            finger = if (action == android.view.MotionEvent.ACTION_UP) null else x to y
+        }
+
+        shot(20)
+        tapTextAt(4)
+        assertEquals("especially", child<SuggestionStrip>().bestShown())
+        shot(30)
+        val x = strip.shownSlots().first { it.first == "especially" }.let { (it.second + it.third) / 2 }
+        touch(android.view.MotionEvent.ACTION_DOWN, x, sh / 2)
+        shot(6)
+        touch(android.view.MotionEvent.ACTION_UP, x, sh / 2)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("especially with many subagents", text)
+        shot(30)
+    }
+
     @Test
     fun doubleSpaceMakesAPeriod() {
         tap("hi")
