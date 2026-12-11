@@ -765,8 +765,7 @@ class EditingTest {
     fun cursorInAKnownWordShowsItFirst() {
         setField("with many subagents")
         tapTextAt(6) // m|any
-        val words = shown()
-        assertEquals("many", words.firstOrNull())
+        assertEquals(shown().toString(), "many", child<SuggestionStrip>().bestShown())
         // Picking the word itself changes nothing.
         ime.onSuggestionPicked("many")
         assertEquals("with many subagents", text)
