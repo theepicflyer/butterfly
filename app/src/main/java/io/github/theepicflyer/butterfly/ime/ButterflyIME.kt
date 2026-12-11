@@ -974,6 +974,31 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         updateSuggestions()
     }
 
+    override fun onSuggestionFlickedUp(word: String) {
+        val forgot = Core.forget(word) ?: return
+        keyboard?.haptics?.keyDown(SystemClock.uptimeMillis())
+        val message = when (forgot) {
+            Core.Forgot.CAPITAL -> {
+                val plain = Core.lexicon.find(word)?.display ?: word.lowercase()
+                if (fromGesture) {
+                    candidates = candidates.map { if (it == word) plain else it }.distinct()
+                    // The swiped word itself, as the bar now offers it.
+                    if (composing.toString() == word) currentInputConnection?.let { ic ->
+                        composing.setLength(0)
+                        composing.append(plain)
+                        ic.setComposingText(composing, 1)
+                    }
+                }
+                "“$word” is “$plain” again"
+            }
+            Core.Forgot.WORD -> "Forgot “$word”"
+            Core.Forgot.SUGGESTION -> "Won't suggest “$word” again"
+        }
+        if (forgot != Core.Forgot.CAPITAL && fromGesture) candidates = candidates.filter { it != word }
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+        updateSuggestions()
+    }
+
     /** Letters in one row, or back to all rows. Saved, so it stays that way. */
     override fun onToggleCompact() {
         keyboard?.haptics?.keyDown(SystemClock.uptimeMillis())

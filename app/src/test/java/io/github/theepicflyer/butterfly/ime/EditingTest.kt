@@ -850,6 +850,24 @@ class EditingTest {
         }
     }
 
+    @Test
+    fun flickingALearnedCapitalUpPutsTheDictionaryCaseBack() {
+        Core.forgetLearned(ime)
+        try {
+            shiftTapYou("Thank ")
+            assertEquals("You", Core.lexicon.find("you")!!.display)
+            ime.onSuggestionFlickedUp("You")
+            val e = Core.lexicon.find("you")!!
+            assertEquals("you", e.display)
+            assertTrue("a learned capital is undone, not the word hidden", !e.blocked)
+            setField("can ")
+            swipe("you")
+            assertEquals("can you", text)
+        } finally {
+            Core.forgetLearned(ime)
+        }
+    }
+
     // ---- language model ----
 
     /** Installs the model package as "Import…" does (skipped without it) and waits until it is loaded. */

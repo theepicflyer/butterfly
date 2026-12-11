@@ -240,6 +240,41 @@ object Core {
         save()
     }
 
+    /** What [forget] did. */
+    enum class Forgot { CAPITAL, WORD, SUGGESTION }
+
+    /**
+     * Forgets what was learned about [word]: a learned capital goes back to the dictionary's case
+     * ("You" -> "you"), a learned word is forgotten, and any other word is no longer suggested.
+     */
+    fun forget(word: String): Forgot? {
+        if (!ready) return null
+        val e = lexicon.find(word) ?: return null
+        val lower = e.display.lowercase()
+        val result = when {
+            !e.learned && e.display != e.baseDisplay -> {
+                e.display = e.baseDisplay
+                Forgot.CAPITAL
+            }
+            e.learned -> {
+                // Entries cannot be removed: hidden now, and left out of the saved file.
+                e.blocked = true
+                e.userCount = 0
+                Forgot.WORD
+            }
+            else -> {
+                e.userBlocked = true
+                e.blocked = true
+                Forgot.SUGGESTION
+            }
+        }
+        capVotes.remove(lower)
+        lowerVotes.remove(lower)
+        dirty = true
+        save()
+        return result
+    }
+
     /** Forgets everything learned (usage counts, new words, removed words). */
     fun forgetLearned(context: Context) {
         val file = userFile ?: File(context.applicationContext.filesDir, USER_FILE)
