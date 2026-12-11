@@ -749,14 +749,14 @@ class EditingTest {
     fun cursorInAWordSuggestsSpellingsAndAPickReplacesTheWholeWord() {
         setField("especiallly with many subagents")
         tapTextAt(4) // espe|ciallly
-        assertEquals("especially", shown().firstOrNull())
+        assertEquals("especially", child<SuggestionStrip>().bestShown())
         ime.onSuggestionPicked("especially")
         assertEquals("especially with many subagents", text)
         assertEquals("especially".length, edit.selectionStart)
         // At the start of a sentence the capital stays.
         setField("Especiallly so")
         tapTextAt(11) // at its end
-        assertEquals("Especially", shown().firstOrNull())
+        assertEquals("Especially", child<SuggestionStrip>().bestShown())
         ime.onSuggestionPicked("Especially")
         assertEquals("Especially so", text)
     }
@@ -781,7 +781,7 @@ class EditingTest {
         val old = edit.selectionStart
         ime.onCursorMove(-2)
         ime.onUpdateSelection(old, old, edit.selectionStart, edit.selectionEnd, -1, -1)
-        assertEquals("tomorrow", shown().firstOrNull())
+        assertEquals("tomorrow", child<SuggestionStrip>().bestShown())
         ime.onSuggestionPicked("tomorrow")
         assertEquals("see you tomorrow", text)
     }
@@ -866,7 +866,7 @@ class EditingTest {
 
         shot(20)
         tapTextAt(4)
-        assertEquals("especially", shown().firstOrNull())
+        assertEquals("especially", child<SuggestionStrip>().bestShown())
         shot(30)
         val x = strip.shownSlots().first { it.first == "especially" }.let { (it.second + it.third) / 2 }
         touch(android.view.MotionEvent.ACTION_DOWN, x, sh / 2)
