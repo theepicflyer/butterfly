@@ -162,6 +162,9 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
         return -1
     }
 
+    /** For tests: the word in the best slot (the middle one, or next to the split's gap). */
+    internal fun bestShown(): String? = slots.getOrNull(bestSlot)
+
     /** For tests: the words shown, each with its slot's x range. */
     internal fun shownSlots(): List<Triple<String, Float, Float>> =
         slots.indices.mapNotNull { i -> slots[i]?.let { Triple(it, slotL[i], slotR[i]) } }
