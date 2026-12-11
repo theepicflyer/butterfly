@@ -1288,6 +1288,24 @@ class EditingTest {
     }
 
     @Test
+    fun anOldModelIsDeletedAndTheNewOneAskedFor() {
+        val dir = Lm.dir(ime)
+        dir.mkdirs()
+        File(dir, "model.onnx").writeText("an ONNX model")
+        File(dir, "installed.txt").writeText("butterfly-lm-2")
+        try {
+            Lm.load(ime)
+            waitFor { Lm.outdated }
+            assertEquals(Lm.State.MISSING, Lm.state)
+            assertEquals(listOf("outdated.txt"), dir.list()!!.toList())
+        } finally {
+            dir.deleteRecursively()
+            Lm.load(ime)
+            waitFor { !Lm.outdated }
+        }
+    }
+
+    @Test
     fun importTakesOnlyTheKnownFile() {
         assertEquals("Not a Butterfly model file", Lm.install(ime, "not a model".byteInputStream()))
         assertFalse(Lm.dir(ime).exists())

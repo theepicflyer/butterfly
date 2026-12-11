@@ -29,6 +29,9 @@ object Lm {
     private const val DIR = "lm"
     private const val INSTALLED = "installed.txt"
 
+    /** Left in place of a package this version can't run, with its name, until a new one is installed. */
+    private const val OUTDATED = "outdated.txt"
+
     /** A model package the app accepts. */
     class Model(val name: String, val label: String, val url: String, val sha256: String, val bytes: Long)
 
@@ -57,7 +60,10 @@ object Lm {
     var installed: Model? = null
         private set
 
-    /** A package this version can't run was installed (and deleted): the settings ask for the new one. */
+    /**
+     * A package this version can't run was installed (and deleted): the settings ask for the new
+     * one until it is installed.
+     */
     @Volatile
     var outdated = false
         private set
@@ -200,8 +206,10 @@ object Lm {
                     // A package for an older runtime: it can't load, and it takes 160 MB.
                     Log.i(TAG, "deleting language model $name: not supported by this version")
                     dir.deleteRecursively()
-                    outdated = true
+                    dir.mkdirs()
+                    File(dir, OUTDATED).writeText(name)
                 }
+                outdated = File(dir, OUTDATED).exists()
                 post(State.MISSING, null, null)
                 return@execute
             }
