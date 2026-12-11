@@ -3,12 +3,16 @@ package io.github.theepicflyer.butterfly.ime
 import android.app.Activity
 import android.os.Looper
 import android.text.InputType
+import android.text.TextUtils
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.CorrectionInfo
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.ExtractedText
+import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
+import android.view.inputmethod.SurroundingText
 import android.widget.EditText
 import android.widget.LinearLayout
 import io.github.theepicflyer.butterfly.BuildConfig
@@ -27,6 +31,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -790,6 +795,159 @@ class EditingTest {
         assertEquals("the", Core.lexicon.find("the")!!.display)
     }
 
+    /** Shift then "you" tapped out and a space, [times] times, each after [field]. */
+    private fun shiftTapYou(field: String, times: Int = 2) {
+        repeat(times) {
+            setField(field)
+            ime.onKey(Codes.SHIFT)
+            tap("you")
+            ime.onKey(Codes.SPACE)
+            assertEquals("${field}You ", text)
+        }
+    }
+
+    @Test
+    fun shiftAtASentenceStartIsNoLearnedCapital() {
+        Core.forgetLearned(ime)
+        // A field without automatic capitals: shift at a sentence start is the user's own capital,
+        // but no wish for "You" mid-sentence.
+        edit.inputType = InputType.TYPE_CLASS_TEXT
+        val info = EditorInfo()
+        ime.ic = edit.onCreateInputConnection(info)
+        info.inputType = edit.inputType
+        ime.info = info
+        try {
+            shiftTapYou("Thanks. ")
+            shiftTapYou("")
+            assertEquals("you", Core.lexicon.find("you")!!.display)
+            setField("can ")
+            swipe("you")
+            assertEquals("can you", text)
+        } finally {
+            Core.forgetLearned(ime)
+        }
+    }
+
+    @Test
+    fun typingAWordInLowercaseUndoesALearnedCapital() {
+        Core.forgetLearned(ime)
+        try {
+            // Mid-sentence, twice: learned.
+            shiftTapYou("Thank ")
+            assertEquals("You", Core.lexicon.find("you")!!.display)
+            // Tapped out in lowercase twice: back to the dictionary's "you".
+            repeat(2) {
+                setField("can ")
+                tap("you")
+                ime.onKey(Codes.SPACE)
+                assertEquals("can you ", text)
+            }
+            assertEquals("you", Core.lexicon.find("you")!!.display)
+            setField("can ")
+            swipe("you")
+            assertEquals("can you", text)
+        } finally {
+            Core.forgetLearned(ime)
+        }
+    }
+
+    @Test
+    fun flickingALearnedCapitalUpPutsTheDictionaryCaseBack() {
+        Core.forgetLearned(ime)
+        try {
+            shiftTapYou("Thank ")
+            assertEquals("You", Core.lexicon.find("you")!!.display)
+            ime.onSuggestionFlickedUp("You")
+            val e = Core.lexicon.find("you")!!
+            assertEquals("you", e.display)
+            assertTrue("a learned capital is undone, not the word hidden", !e.blocked)
+            setField("can ")
+            swipe("you")
+            assertEquals("can you", text)
+        } finally {
+            Core.forgetLearned(ime)
+        }
+    }
+
+    /**
+     * Frames of flicking a learned "You" up off the bar (folded width), for the PR description:
+     * the bar offers "You" after "Thank", the thumb drags it up until it is struck through and lets
+     * go, the bar offers "you", and a tap puts it in. Written to `flick-to-forget/`.
+     */
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) // real drawing, as in KeyboardViewTest; the rest of this class doesn't draw
+    fun flickToForgetFrames() {
+        Core.forgetLearned(ime)
+        try {
+            shiftTapYou("Thank ") // learns "You", and the pair "thank you"
+            width = 1080
+            relayout()
+            setField("Thanks for the help. Thank ")
+            shadowOf(Looper.getMainLooper()).idle()
+            val strip = child<SuggestionStrip>()
+            assertTrue("the bar offers the learned capital", strip.shownSlots().any { it.first == "You" })
+
+            val out = File("build/screenshots/flick-to-forget").apply { deleteRecursively(); mkdirs() }
+            File(out, "fps.txt").writeText("30")
+            val sh = strip.height.toFloat()
+            val w = strip.width
+            val textPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFF202124.toInt()
+                textSize = sh * 0.42f
+            }
+            val thumb = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0x66000000 }
+            var frame = 0
+            var finger: Pair<Float, Float>? = null
+            fun shot(times: Int = 1) {
+                repeat(times) {
+                    val bmp = android.graphics.Bitmap.createBitmap(w, (sh * 3).toInt(), android.graphics.Bitmap.Config.ARGB_8888)
+                    val c = android.graphics.Canvas(bmp)
+                    c.drawColor(0xFFFFFFFF.toInt())
+                    c.drawText(text + "|", sh * 0.4f, sh * 1.1f, textPaint)
+                    c.save()
+                    c.translate(0f, sh * 2)
+                    strip.draw(c)
+                    c.restore()
+                    finger?.let { (fx, fy) -> c.drawCircle(fx, fy + sh * 2, sh * 0.42f, thumb) }
+                    File(out, "%03d.png".format(frame++)).outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                    bmp.recycle()
+                }
+            }
+            fun touch(action: Int, x: Float, y: Float) {
+                val e = android.view.MotionEvent.obtain(1000, 1000, action, x, y, 0)
+                strip.dispatchTouchEvent(e)
+                e.recycle()
+                finger = if (action == android.view.MotionEvent.ACTION_UP) null else x to y
+            }
+            fun slotX(word: String): Float = strip.shownSlots().first { it.first == word }.let { (it.second + it.third) / 2 }
+
+            shot(20)
+            val x = slotX("You")
+            touch(android.view.MotionEvent.ACTION_DOWN, x, sh / 2)
+            shot(6)
+            val steps = 18
+            for (i in 1..steps) {
+                touch(android.view.MotionEvent.ACTION_MOVE, x, sh / 2 - sh * 1.8f * i / steps)
+                shot()
+            }
+            shot(10)
+            touch(android.view.MotionEvent.ACTION_UP, x, sh / 2 - sh * 1.8f)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("you", Core.lexicon.find("you")!!.display)
+            assertTrue("the bar offers lowercase \"you\"", strip.shownSlots().any { it.first == "you" })
+            shot(20)
+            val y = slotX("you")
+            touch(android.view.MotionEvent.ACTION_DOWN, y, sh / 2)
+            shot(5)
+            touch(android.view.MotionEvent.ACTION_UP, y, sh / 2)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("Thanks for the help. Thank you", text)
+            shot(30)
+        } finally {
+            Core.forgetLearned(ime)
+        }
+    }
+
     // ---- language model ----
 
     /** Installs the model package as "Import…" does (skipped without it) and waits until it is loaded. */
@@ -885,6 +1043,84 @@ class EditingTest {
         assertEquals("Please fill out the ", text)
         settle()
         assertTrue(strip.shownSlots().toString(), "form" in strip.shownSlots().map { it.first })
+    }
+
+    /**
+     * An editor that applies the keyboard's edits but, until [catchUp], answers reads with the
+     * text as it was at [lag], as Compose text fields and WebView do right after an edit. It
+     * then reports the new selection, as editors do once an edit is applied.
+     */
+    private class LaggingConnection(private val edit: EditText, target: InputConnection) : InputConnectionWrapper(target, true) {
+        private var seen: String? = null
+        private var cursor = 0
+
+        fun lag() {
+            seen = edit.text.toString()
+            cursor = edit.selectionEnd
+        }
+
+        fun catchUp(ime: ButterflyIME) {
+            val old = cursor
+            seen = null
+            val e = edit.text
+            ime.onUpdateSelection(
+                old, old, edit.selectionStart, edit.selectionEnd,
+                android.view.inputmethod.BaseInputConnection.getComposingSpanStart(e),
+                android.view.inputmethod.BaseInputConnection.getComposingSpanEnd(e),
+            )
+        }
+
+        override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence? =
+            seen?.let { it.substring(maxOf(0, cursor - n), cursor) } ?: super.getTextBeforeCursor(n, flags)
+
+        override fun getTextAfterCursor(n: Int, flags: Int): CharSequence? =
+            seen?.let { it.substring(cursor, minOf(it.length, cursor + n)) } ?: super.getTextAfterCursor(n, flags)
+
+        override fun getSelectedText(flags: Int): CharSequence? = if (seen != null) null else super.getSelectedText(flags)
+
+        override fun getCursorCapsMode(reqModes: Int): Int =
+            seen?.let { TextUtils.getCapsMode(it, cursor, reqModes) } ?: super.getCursorCapsMode(reqModes)
+
+        override fun getSurroundingText(beforeLength: Int, afterLength: Int, flags: Int): SurroundingText? = seen?.let {
+            val start = maxOf(0, cursor - beforeLength)
+            SurroundingText(it.substring(start, minOf(it.length, cursor + afterLength)), cursor - start, cursor - start, start)
+        } ?: super.getSurroundingText(beforeLength, afterLength, flags)
+
+        override fun getExtractedText(request: ExtractedTextRequest?, flags: Int): ExtractedText? = seen?.let {
+            ExtractedText().apply { text = it; startOffset = 0; selectionStart = cursor; selectionEnd = cursor }
+        } ?: super.getExtractedText(request, flags)
+    }
+
+    @Test
+    fun modelNextWordsAfterAPickFollowTheEditor() {
+        val strip = child<SuggestionStrip>()
+        installModel()
+        val lagging = LaggingConnection(edit, ime.ic!!)
+        ime.ic = lagging
+        setField("Thanks. ")
+        settle()
+        val start = strip.shownSlots().map { it.first }
+        assertTrue(start.toString(), start.isNotEmpty() && start.all { it[0].isUpperCase() })
+        // A word picked at the sentence start; the editor answers with "Thanks. " until it catches up.
+        lagging.lag()
+        ime.onSuggestionPicked("Do")
+        lagging.catchUp(ime)
+        settle()
+        assertEquals("Thanks. Do", text)
+        // Words for after "Do", mid-sentence: lowercase (but "I"), not the sentence start's again.
+        val next = strip.shownSlots().map { it.first }
+        assertTrue(next.toString(), next.isNotEmpty() && next != start)
+        assertTrue(next.toString(), next.all { it[0].isLowerCase() || it == "I" || it.startsWith("I'") })
+        // Mid-sentence too: after "Can " and a picked "you", the words for after "you".
+        setField("Can ")
+        settle()
+        val before = strip.shownSlots().map { it.first }
+        lagging.lag()
+        ime.onSuggestionPicked("you")
+        lagging.catchUp(ime)
+        settle()
+        assertEquals("Can you", text)
+        assertTrue(strip.shownSlots().toString(), strip.shownSlots().map { it.first } != before)
     }
 
     @Test

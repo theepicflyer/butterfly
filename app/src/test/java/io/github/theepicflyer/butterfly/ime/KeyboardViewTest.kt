@@ -179,6 +179,38 @@ class KeyboardViewTest {
     }
 
     @Test
+    fun flickingASuggestionUpForgetsItAndASmallDragStillPicks() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val picked = ArrayList<String>()
+        val flicked = ArrayList<String>()
+        val strip = SuggestionStrip(ctx, object : SuggestionStrip.Listener {
+            override fun onSuggestionPicked(word: String) { picked.add(word) }
+            override fun onSuggestionLongPress(word: String) {}
+            override fun onSuggestionFlickedUp(word: String) { flicked.add(word) }
+            override fun onOpenSettings() {}
+        })
+        strip.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
+        strip.layout(0, 0, 1080, strip.measuredHeight)
+        strip.setSuggestions(listOf("You", "your", "yes"))
+        val (word, l, r) = strip.shownSlots().first { it.first == "You" }
+        val x = (l + r) / 2
+        val y = strip.height / 2f
+        fun drag(up: Float) {
+            for ((action, ty) in listOf(MotionEvent.ACTION_DOWN to y, MotionEvent.ACTION_MOVE to y - up / 2, MotionEvent.ACTION_MOVE to y - up, MotionEvent.ACTION_UP to y - up)) {
+                val e = MotionEvent.obtain(1000, 1000, action, x, ty, 0)
+                strip.dispatchTouchEvent(e)
+                e.recycle()
+            }
+        }
+        drag(strip.height * 2f)
+        assertEquals(listOf(word), flicked)
+        assertTrue(picked.isEmpty())
+        drag(strip.height * 0.3f)
+        assertEquals(listOf(word), picked)
+        assertEquals(1, flicked.size)
+    }
+
+    @Test
     fun unfoldedScreenIsSplitAndCoverScreenIsNot() {
         val rec = Recorder()
         assertTrue(keyboard(2076, rec).isSplit)

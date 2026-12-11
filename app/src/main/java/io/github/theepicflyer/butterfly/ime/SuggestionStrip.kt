@@ -30,6 +30,9 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
     interface Listener {
         fun onSuggestionPicked(word: String)
         fun onSuggestionLongPress(word: String)
+
+        /** A word was flicked up off the bar: forget what was learned about it. */
+        fun onSuggestionFlickedUp(word: String) {}
         fun onOpenSettings()
 
         /** The one-row / all-rows button was tapped. */
@@ -86,6 +89,12 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
     private val handler = Handler(Looper.getMainLooper())
     private var pressedSlot = -1
     private var longFired = false
+    private var downX = 0f
+    private var downY = 0f
+    private var moved = false
+
+    /** The pressed word has been dragged up far enough that letting go flicks it away. */
+    private var flicking = false
 
     /** [ranked] best first. With [boldBest], the best one is bold: it's what a space would keep. */
     fun setSuggestions(ranked: List<String>, boldBest: Boolean = true) {
@@ -203,7 +212,9 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
                 fill.color = theme.keyPressed
                 canvas.drawRect(x, 0f, x + slotW, h, fill)
             }
-            paint.color = theme.text
+            val armed = flicking && i == pressedSlot
+            paint.color = if (armed) theme.textDim else theme.text
+            paint.isStrikeThruText = armed
             paint.textSize = h * 0.40f
             paint.typeface = if (best) bestFont else wordFont
             val text = TextUtils.ellipsize(w, paint, slotW - 12 * density, TextUtils.TruncateAt.END).toString()
@@ -231,6 +242,10 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 longFired = false
+                downX = e.x
+                downY = e.y
+                moved = false
+                flicking = false
                 if (e.x >= width - iconW()) {
                     pressedSlot = TOGGLE
                 } else if (words.isEmpty()) {
@@ -241,11 +256,28 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
                 }
                 invalidate()
             }
+            MotionEvent.ACTION_MOVE -> {
+                if (pressedSlot >= 0 && !longFired) {
+                    val slop = 8 * density
+                    if (!moved && (Math.abs(e.x - downX) > slop || Math.abs(e.y - downY) > slop)) {
+                        moved = true
+                        handler.removeCallbacks(longPress)
+                    }
+                    val armed = downY - e.y > height * FLICK_HEIGHTS
+                    if (armed != flicking) {
+                        flicking = armed
+                        invalidate()
+                    }
+                }
+            }
             MotionEvent.ACTION_UP -> {
                 handler.removeCallbacks(longPress)
                 val slot = pressedSlot
                 pressedSlot = -1
-                if (!longFired) {
+                if (flicking) {
+                    flicking = false
+                    slots.getOrNull(slot)?.let { listener.onSuggestionFlickedUp(it) }
+                } else if (!longFired) {
                     when (slot) {
                         SETTINGS -> listener.onOpenSettings()
                         TOGGLE -> listener.onToggleCompact()
@@ -257,6 +289,7 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
             MotionEvent.ACTION_CANCEL -> {
                 handler.removeCallbacks(longPress)
                 pressedSlot = -1
+                flicking = false
                 invalidate()
             }
         }
@@ -268,6 +301,8 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
 
         /** Room kept at each end of a bar [height] px tall for its icons. */
         fun iconWidth(height: Float): Float = height * 0.9f
+        /** How far up, in bar heights, a word is dragged to flick it away. */
+        const val FLICK_HEIGHTS = 1.2f
         private const val SETTINGS = -2
         private const val TOGGLE = -3
     }

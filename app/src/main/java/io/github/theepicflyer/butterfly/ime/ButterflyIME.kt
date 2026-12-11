@@ -401,7 +401,12 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         }
         if (composing.isEmpty()) {
             updateAutoCaps()
-            if (!ours) updateSuggestions() // next words for where the cursor is now
+            // Next words for where the cursor is now, also after our own edits: some editors
+            // (Compose text fields, WebView) apply an edit after answering the reads right
+            // behind it, so the strip was worked out from the text before it. After a word
+            // picked at a sentence start that meant the sentence start's capitalized words
+            // again ("You" after "Thanks. I"), the model's scores for it being cached.
+            updateSuggestions()
         }
     }
 
@@ -925,10 +930,11 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
             if (learnAllowed && prefs.learn) Core.learn(word, typed = false, userCapitalized = false)
             updateSuggestions()
         } else {
+            val capitalVote = userCapitalized && midSentence(ic)
             ic.commitText(word, 1)
             if (recording) SwipeLog.typed(word)
             if (learnAllowed && prefs.learn) {
-                Core.learn(word, typed = word == composing.toString(), userCapitalized)
+                Core.learn(word, typed = word == composing.toString(), capitalVote)
                 learnPair(ic, word)
             }
             resetWord()
@@ -965,6 +971,31 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         Core.block(word)
         Toast.makeText(this, "Won't suggest “$word” again", Toast.LENGTH_SHORT).show()
         if (fromGesture) candidates = candidates.filter { it != word }
+        updateSuggestions()
+    }
+
+    override fun onSuggestionFlickedUp(word: String) {
+        val forgot = Core.forget(word) ?: return
+        keyboard?.haptics?.keyDown(SystemClock.uptimeMillis())
+        val message = when (forgot) {
+            Core.Forgot.CAPITAL -> {
+                val plain = Core.lexicon.find(word)?.display ?: word.lowercase()
+                if (fromGesture) {
+                    candidates = candidates.map { if (it == word) plain else it }.distinct()
+                    // The swiped word itself, as the bar now offers it.
+                    if (composing.toString() == word) currentInputConnection?.let { ic ->
+                        composing.setLength(0)
+                        composing.append(plain)
+                        ic.setComposingText(composing, 1)
+                    }
+                }
+                "“$word” is “$plain” again"
+            }
+            Core.Forgot.WORD -> "Forgot “$word”"
+            Core.Forgot.SUGGESTION -> "Won't suggest “$word” again"
+        }
+        if (forgot != Core.Forgot.CAPITAL && fromGesture) candidates = candidates.filter { it != word }
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
         updateSuggestions()
     }
 
@@ -1190,15 +1221,31 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
     private fun commitWord(ic: InputConnection, autocorrect: Boolean): String {
         val typed = composing.toString()
         val word = (if (autocorrect && !fromGesture) autocorrection(typed, lmResult(afterComposing = false, use = "autocorrect")?.priors) else null) ?: typed
+        val capitalVote = userCapitalized && word == typed && midSentence(ic)
         ic.commitText(word, 1)
         if (word != typed) flashCorrection(ic, typed, word)
         if (recording && !fromGesture) SwipeLog.typed(word)
         if (learnAllowed && prefs.learn && resumed?.startsWith(word) != true) {
-            Core.learn(word, typed = !fromGesture && word == typed, userCapitalized = userCapitalized && word == typed)
+            Core.learn(word, typed = !fromGesture && word == typed, userCapitalized = capitalVote)
             learnPair(ic, word)
         }
         resetWord()
         return word
+    }
+
+    /**
+     * Whether the word being typed follows other words of its sentence, going by the editor's own
+     * text rather than [autoCaps]: shift at a sentence start that auto-capitals missed (a field
+     * without them, or an editor whose text lagged behind) is no wish for a capital mid-sentence.
+     */
+    private fun midSentence(ic: InputConnection): Boolean {
+        val before = ic.getTextBeforeCursor(64, 0)?.toString() ?: return false
+        // The word itself, however much of it the editor shows yet.
+        val text = before.trimEnd { it.isLetterOrDigit() || it == '\'' || it == '’' }
+        val trimmed = text.trimEnd()
+        if ('\n' in text.substring(trimmed.length)) return false
+        val last = trimmed.trimEnd { it in "\"'“‘([{" }.lastOrNull() ?: return false
+        return last !in ".?!…"
     }
 
     /**
