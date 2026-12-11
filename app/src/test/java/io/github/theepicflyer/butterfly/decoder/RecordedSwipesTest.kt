@@ -76,20 +76,24 @@ class RecordedSwipesTest {
 
     companion object {
         /**
-         * Just below the combined score, 78.8% of 156. `collected-2026-12-04.jsonl` (137 swipes,
-         * 80 folded and 57 split, mostly two thumbs) scores 76.6%; `-2` (19 swipes) 94.7%.
-         * Some labels in both were moved by hand to the word actually swiped. In the first, the
-         * screen counted words in the field, and unfolding mid-phrase lost one. In the second, it
-         * counted only swipes, so words tapped with two thumbs ("the", "is", "of") were missed.
-         * Now swipes and tapped words both count.
+         * Just below the combined score, 75.4% of 556. `collected-2026-12-04.jsonl` (137 swipes,
+         * 80 folded and 57 split, mostly two thumbs) scores 76.6%; `-2` (19 swipes) 94.7%;
+         * `collected-2026-12-11.jsonl` (408, 242 folded and 166 split, 0.15.0 with lm-2) 74.0%.
+         * Some labels in all three were moved by hand to the word actually swiped. In the first,
+         * the screen counted words in the field, and unfolding mid-phrase lost one. In the second,
+         * it counted only swipes, so words tapped with two thumbs ("the", "is", "of") were missed.
+         * Now swipes and tapped words both count, but in the third 29 labels in seven phrases had
+         * still slipped by a word or two (the phone's candidates were the neighboring words, in
+         * runs): 21 were moved, with the original in `was`, and 8 that couldn't be placed have no
+         * label (skipped).
          */
-        const val MIN_TOP1 = 0.78
+        const val MIN_TOP1 = 0.75
 
         /**
-         * With the language model (see [recordedSwipesWithContext]): just below 85.9% of 156
-         * with butterfly-lm-2 (SmolLM2-135M tuned for messages, 8-bit; lm-1, the stock model, had
-         * 84.6%). Its int8 kernels differ a little between CPUs, hence the margin.
+         * With the language model (see [recordedSwipesWithContext]): just below 82.9% of 556
+         * with butterfly-lm-3 (44M, distilled from lm-2, 8-bit, through the app's runtime; lm-2
+         * scored 83.1%).
          */
-        const val MIN_TOP1_LM = 0.84
+        const val MIN_TOP1_LM = 0.82
     }
 }

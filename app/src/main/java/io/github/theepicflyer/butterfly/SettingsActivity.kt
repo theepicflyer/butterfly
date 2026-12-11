@@ -469,7 +469,10 @@ class SettingsActivity : ComponentActivity() {
                 }
             }
             if (installed == null) {
-                Hint("Download it in your browser, then import the file.")
+                Hint(
+                    if (Lm.outdated) "This version needs the new model: download it in your browser, then import the file."
+                    else "Download it in your browser, then import the file.",
+                )
             } else if (installed.name != latest.name && Lm.state != Lm.State.INSTALLING) {
                 // An older package still works; importing the new one replaces it.
                 StatusRow("Newer: ${latest.label} · ${latest.bytes / 1_000_000} MB") { GetButtons() }

@@ -29,20 +29,20 @@ object Lm {
     private const val DIR = "lm"
     private const val INSTALLED = "installed.txt"
 
+    /** Left in place of a package this version can't run, with its name, until a new one is installed. */
+    private const val OUTDATED = "outdated.txt"
+
     /** A model package the app accepts. */
     class Model(val name: String, val label: String, val url: String, val sha256: String, val bytes: Long)
 
     /**
      * Known packages, newest first ("Download" opens the first one's link; the newest is set in
-     * app/build.gradle.kts). Older ones stay so an installed one keeps working.
+     * app/build.gradle.kts). Older ones of the same format may stay so an installed one keeps
+     * working. lm-1 and lm-2 were ONNX packages for ONNX Runtime, which the app no longer has:
+     * an installed one is deleted when loading (see [outdated]).
      */
     val KNOWN = listOf(
         Model(BuildConfig.LM_NAME, BuildConfig.LM_LABEL, BuildConfig.LM_URL, BuildConfig.LM_SHA256, BuildConfig.LM_BYTES),
-        Model(
-            "butterfly-lm-1", "SmolLM2 135M",
-            "https://github.com/theepicflyer/butterfly/releases/download/lm-1/butterfly-lm-1.zip",
-            "23167496eda750c57098da33597f552e7d123f8ec2b0ef222dad1d49b6ad2da5", 160_175_155L,
-        ),
     ).distinctBy { it.name }
 
     enum class State { MISSING, LOADING, READY, FAILED, INSTALLING }
@@ -58,6 +58,14 @@ object Lm {
 
     @Volatile
     var installed: Model? = null
+        private set
+
+    /**
+     * A package this version can't run was installed (and deleted): the settings ask for the new
+     * one until it is installed.
+     */
+    @Volatile
+    var outdated = false
         private set
 
     /** Average time to score the text after one more word, in ms (0 until measured). */
@@ -194,9 +202,18 @@ object Lm {
             val name = File(dir, INSTALLED).takeIf { it.exists() }?.readText()?.trim()
             val known = KNOWN.firstOrNull { it.name == name }
             if (known == null) {
+                if (name != null) {
+                    // A package for an older runtime: it can't load, and it takes 160 MB.
+                    Log.i(TAG, "deleting language model $name: not supported by this version")
+                    dir.deleteRecursively()
+                    dir.mkdirs()
+                    File(dir, OUTDATED).writeText(name)
+                }
+                outdated = File(dir, OUTDATED).exists()
                 post(State.MISSING, null, null)
                 return@execute
             }
+            outdated = false
             post(State.LOADING, null, known)
             if (Log.isLoggable(TAG, Log.VERBOSE)) LmBench.run(context, dir)
             try {

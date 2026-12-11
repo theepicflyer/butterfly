@@ -12,7 +12,7 @@ import org.junit.Assume.assumeTrue
 object TestModel {
     val dir: File? = System.getProperty("lm.dir")?.let(::File)?.takeIf { File(it, LanguageModel.MODEL).exists() }
 
-    val model: LanguageModel by lazy { LanguageModel.load(dir!!, threads = 4) }
+    val model: LanguageModel by lazy { LanguageModel.load(dir!!) }
 
     val bpe: Bpe by lazy {
         val d = dir!!
