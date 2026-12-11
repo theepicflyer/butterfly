@@ -914,6 +914,7 @@ class KeyboardViewTest {
     fun oneRowSymbolsFrames() {
         for ((name, width) in listOf("unfolded" to 2076, "folded" to 1080)) {
             val out = File("build/screenshots/morph-symbols-$name").apply { deleteRecursively(); mkdirs() }
+            File(out, "fps.txt").writeText("60") // a frame every 16 ms; for the PR visuals' GIFs
             val (root, kv) = shown(width)
             val tall = root.measuredHeight
             kv.compact = true
@@ -945,6 +946,7 @@ class KeyboardViewTest {
     fun oneRowSwitchFrames() {
         for ((name, width) in listOf("unfolded" to 2076, "folded" to 1080)) {
             val out = File("build/screenshots/morph-$name").apply { deleteRecursively(); mkdirs() }
+            File(out, "fps.txt").writeText("60") // a frame every 16 ms; for the PR visuals' GIFs
             val (root, kv) = shown(width)
             val tall = root.measuredHeight
             var frame = 0
