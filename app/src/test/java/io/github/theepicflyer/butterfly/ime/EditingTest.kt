@@ -31,6 +31,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -874,6 +875,7 @@ class EditingTest {
      * go, the bar offers "you", and a tap puts it in. Written to `flick-to-forget/`.
      */
     @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) // real drawing, as in KeyboardViewTest; the rest of this class doesn't draw
     fun flickToForgetFrames() {
         Core.forgetLearned(ime)
         try {
