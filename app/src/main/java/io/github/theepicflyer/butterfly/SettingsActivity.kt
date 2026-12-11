@@ -389,13 +389,13 @@ class SettingsActivity : ComponentActivity() {
             SwitchRow("Next-word suggestions", null, Prefs.NEXT_WORDS, prefs.nextWords)
             SwitchRow("Block offensive words", null, Prefs.BLOCK_OFFENSIVE, prefs.blockOffensive)
             SwitchRow("Learn new words", "Words typed twice are added.", Prefs.LEARN, prefs.learn)
-            ActionRow("Forget learned words", "Clears added and removed words.") { confirm = true }
+            ActionRow("Forget learned words", "Clears added and removed words, and where your thumbs land.") { confirm = true }
         }
         if (confirm) {
             AlertDialog(
                 onDismissRequest = { confirm = false },
                 title = { Text("Forget learned words?") },
-                text = { Text("Added words, word counts, word pairs and removed suggestions are cleared.") },
+                text = { Text("Added words, word counts, word pairs, removed suggestions and where your thumbs land are cleared.") },
                 confirmButton = {
                     TextButton(onClick = {
                         confirm = false

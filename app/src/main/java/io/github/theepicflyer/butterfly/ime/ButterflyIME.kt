@@ -31,6 +31,7 @@ import io.github.theepicflyer.butterfly.SettingsActivity
 import io.github.theepicflyer.butterfly.decoder.KeyGeometry
 import io.github.theepicflyer.butterfly.decoder.Lexicon
 import io.github.theepicflyer.butterfly.decoder.Stroke
+import io.github.theepicflyer.butterfly.decoder.TouchOffsets
 
 /**
  * The keyboard service: turns key presses, taps and swipes into text edits.
@@ -334,6 +335,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
     override fun onFinishInputView(finishingInput: Boolean) {
         keyboard?.cancelSession()
         currentInputConnection?.finishComposingText()
+        if (fromGesture) settleTouch(composing.toString())
         resetWord()
         cursorWord = null
         stopLmWait()
@@ -584,7 +586,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         val label = if (collectPhrase != null) CollectLog.label else null
         // The word being composed, if any, is committed before this one: the model reads it too.
         val context = lmResult(afterComposing = true, use = "swipe")?.priors
-        val results = Core.decoder.decode(strokes, geometry, 8, context)
+        val results = Core.decoder.decode(strokes, Core.touchOffsets.apply(geometry), 8, context)
         if (results.isEmpty()) {
             updateSuggestions()
             return
@@ -610,6 +612,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         composing.setLength(0)
         composing.append(candidates[0])
         tapX.clear(); tapY.clear()
+        touchPending = if (learnAllowed) TouchPending(strokes, geometry, candidates[0]) else null
         fromGesture = true
         swipePicked = false
         autoSpaced = spaced
@@ -698,6 +701,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         if (composing.isNotEmpty()) {
             if (fromGesture) {
                 if (recording) SwipeLog.deleted()
+                touchPending = null
                 if (collected) CollectLog.back() // to be swiped again
                 ic.beginBatchEdit()
                 ic.setComposingText("", 1)
@@ -951,6 +955,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
             pickNextWord(ic, word)
         } else if (fromGesture) {
             if (recording) SwipeLog.picked(word)
+            touchPending?.word = word
             composing.setLength(0)
             composing.append(word)
             ic.setComposingText(composing, 1)
@@ -1345,6 +1350,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         ic.commitText(word, 1)
         if (word != typed) flashCorrection(ic, typed, word)
         if (recording && !fromGesture) SwipeLog.typed(word)
+        if (fromGesture) settleTouch(word)
         if (learnAllowed && prefs.learn && resumed?.startsWith(word) != true) {
             Core.learn(word, typed = !fromGesture && word == typed, userCapitalized = capitalVote)
             learnPair(ic, word)
@@ -1389,6 +1395,21 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
 
     /** Swipes are recorded only when the user turned it on, and never in private fields. */
     private val recording: Boolean get() = learnAllowed && prefs.recordSwipes
+
+    /** The last swiped word, until it is kept (learned from, [settleTouch]) or deleted. */
+    private class TouchPending(val strokes: List<Stroke>, val geometry: KeyGeometry, var word: String)
+
+    private var touchPending: TouchPending? = null
+
+    /**
+     * The swiped word was committed as [word]: if that is the word the swipe gave or the one
+     * picked for it, the swipe shows where the thumbs land ([TouchOffsets]).
+     */
+    private fun settleTouch(word: String) {
+        val p = touchPending ?: return
+        touchPending = null
+        if (word.equals(p.word, ignoreCase = true)) Core.touchOffsets.learn(p.strokes, p.geometry, word)
+    }
 
     private fun resetWord() {
         composing.setLength(0)
