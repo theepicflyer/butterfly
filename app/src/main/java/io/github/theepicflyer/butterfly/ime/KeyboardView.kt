@@ -136,6 +136,32 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     var barKeys = false
         set(value) { if (field != value) { field = value; rebuild() } }
 
+    /**
+     * Every setting that shapes the keys or how they act, from [prefs]: the service's keyboard and
+     * the settings screen's previews ([io.github.theepicflyer.butterfly.KeyboardPreview]) both
+     * take them from here. Doesn't [rebuild].
+     */
+    fun applyPrefs(prefs: Prefs) {
+        layoutMode = prefs.layoutMode
+        halfFraction = prefs.splitWidth / 100f
+        splitEdgeDp = prefs.splitEdge.toFloat()
+        keyHeightDp = prefs.keyHeight.toFloat()
+        haptics.strength = prefs.vibration
+        haptics.swipeFeel = prefs.swipeFeel
+        trails = prefs.trails
+        graceMs = prefs.graceMs.toLong()
+        longPressMs = prefs.longPressMs.toLong()
+        keyPreview = prefs.keyPreview
+        symbolHints = prefs.symbolHints
+        numberRow = prefs.numberRow
+        emojiKey = prefs.emojiKey
+        stagger = prefs.splitStagger
+        apostropheKey = prefs.apostropheKey
+        compact = prefs.oneRow
+        oneRowHeight = prefs.oneRowHeight / 100f
+        barKeys = prefs.oneRowBarKeys
+    }
+
     /** Called after every layout pass (the bar follows the keys: [centerGap], [barZones]). */
     var onLayoutDone: (() -> Unit)? = null
 

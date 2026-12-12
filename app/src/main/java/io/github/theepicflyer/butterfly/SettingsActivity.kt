@@ -15,6 +15,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -100,10 +101,15 @@ class SettingsActivity : ComponentActivity() {
     private val lmListener: () -> Unit = { lmTick++ }
     private var recordedBytes by mutableLongStateOf(0L)
 
+    /** Bumped on every settings change, here or on the keyboard: the previews follow it. */
+    private var prefsTick by mutableIntStateOf(0)
+    private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> prefsTick++ }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
+        prefs.sp.registerOnSharedPreferenceChangeListener(prefsListener)
         Core.load(this)
         SwipeLog.init(this)
         val version = packageManager.getPackageInfo(packageName, 0).versionName ?: ""
@@ -116,6 +122,11 @@ class SettingsActivity : ComponentActivity() {
         updateRecording()
         Lm.listeners.add(lmListener)
         lmTick++
+    }
+
+    override fun onDestroy() {
+        prefs.sp.unregisterOnSharedPreferenceChangeListener(prefsListener)
+        super.onDestroy()
     }
 
     override fun onPause() {
@@ -223,9 +234,12 @@ class SettingsActivity : ComponentActivity() {
                     // to "How to swipe" at the bottom.
                     if (!introSeen) IntroCard(onDone = seen)
                     TryIt()
-                    LayoutGroup()
-                    KeysGroup()
-                    FeelGroup()
+                    var mode by remember { mutableStateOf(prefs.layoutMode) }
+                    LayoutGroup(mode) { mode = it }
+                    AnimatedVisibility(mode != "full") { Column { SplitGroup(mode) } }
+                    OneRowGroup(split = mode != "full")
+                    FeedbackGroup()
+                    TimingGroup()
                     WordsGroup()
                     ModelGroup()
                     RecordingGroup()
@@ -315,15 +329,15 @@ class SettingsActivity : ComponentActivity() {
         }
     }
 
+    /** Everywhere: which layout, and what every layout has. */
     @Composable
-    private fun LayoutGroup() {
-        var mode by remember { mutableStateOf(prefs.layoutMode) }
+    private fun LayoutGroup(mode: String, onMode: (String) -> Unit) {
         Group("Layout") {
             Segmented(
                 listOf("auto" to "Auto", "split" to "Split", "full" to "Full"),
                 mode,
             ) {
-                mode = it
+                onMode(it)
                 prefs.sp.edit().putString(Prefs.LAYOUT_MODE, it).apply()
             }
             Hint(
@@ -333,38 +347,46 @@ class SettingsActivity : ComponentActivity() {
                     else -> "Never split."
                 },
             )
-            SliderRow("One-row height", null, prefs.oneRowHeight, 100..250, 5, "%", Prefs.ONE_ROW_HEIGHT)
             SliderRow("Key height", null, prefs.keyHeight, 40..72, 1, " dp", Prefs.KEY_HEIGHT)
-            SliderRow("Split width", null, prefs.splitWidth, 25..45, 1, "%", Prefs.SPLIT_WIDTH)
-            SliderRow("Split edge margin", null, prefs.splitEdge, 0..40, 1, " dp", Prefs.SPLIT_EDGE)
-            SwitchRow("Stagger split rows", "Offset rows like a regular keyboard.", Prefs.SPLIT_STAGGER, prefs.splitStagger)
-            SliderRow(
-                "Pause inside a word",
-                "How long both thumbs can lift mid-word.",
-                prefs.graceMs, 0..300, 10, " ms", Prefs.GRACE_MS,
-            )
-        }
-    }
-
-    @Composable
-    private fun KeysGroup() {
-        Group("Keys") {
             SwitchRow("Number row", null, Prefs.NUMBER_ROW, prefs.numberRow)
             SwitchRow("Emoji key", "Otherwise, hold comma.", Prefs.EMOJI_KEY, prefs.emojiKey)
-            SwitchRow("Apostrophe key", "Next to L, when split.", Prefs.APOSTROPHE_KEY, prefs.apostropheKey)
-            SwitchRow("Shift and delete in the bar", "With one row.", Prefs.ONE_ROW_BAR_KEYS, prefs.oneRowBarKeys)
             SwitchRow("Symbol hints", "Show what holding a key types.", Prefs.SYMBOL_HINTS, prefs.symbolHints)
-            SwitchRow("Key popup", "Show the letter above your finger.", Prefs.KEY_PREVIEW, prefs.keyPreview)
-            SliderRow("Long-press delay", null, prefs.longPressMs, 100..700, 10, " ms", Prefs.LONG_PRESS_MS)
+        }
+    }
+
+    /** Only the split halves, with a picture of them that follows the settings. Not with Full. */
+    @Composable
+    private fun SplitGroup(mode: String) {
+        Group("Split", if (mode == "auto") "When unfolded" else null) {
+            Preview(split = true, oneRow = false)
+            SliderRow("Width", null, prefs.splitWidth, 25..45, 1, "%", Prefs.SPLIT_WIDTH)
+            SliderRow("Edge margin", null, prefs.splitEdge, 0..40, 1, " dp", Prefs.SPLIT_EDGE)
+            SwitchRow("Stagger rows", "Offset rows like a regular keyboard.", Prefs.SPLIT_STAGGER, prefs.splitStagger)
+            SwitchRow("Apostrophe key", "Next to L.", Prefs.APOSTROPHE_KEY, prefs.apostropheKey)
+        }
+    }
+
+    /** One row of letters, switched on from the suggestion bar. Pictured split unless Full. */
+    @Composable
+    private fun OneRowGroup(split: Boolean) {
+        Group("One row", "Switch in the suggestion bar") {
+            Preview(split = split, oneRow = true)
+            SliderRow("Height", null, prefs.oneRowHeight, 100..250, 5, "%", Prefs.ONE_ROW_HEIGHT)
+            SwitchRow("Shift and delete in the bar", null, Prefs.ONE_ROW_BAR_KEYS, prefs.oneRowBarKeys)
         }
     }
 
     @Composable
-    private fun FeelGroup() {
+    private fun Preview(split: Boolean, oneRow: Boolean) =
+        KeyboardPreview(split, oneRow, prefsTick, Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp))
+
+    /** What you feel and see as you type. */
+    @Composable
+    private fun FeedbackGroup() {
         val context = LocalContext.current
         val haptics = remember { Haptics(context) }
         var level by remember { mutableIntStateOf(prefs.vibration) }
-        Group("Feel") {
+        Group("Feedback") {
             Label("Vibration")
             Segmented(listOf(0 to "Off", 1 to "Light", 2 to "Medium", 3 to "Strong"), level) {
                 level = it
@@ -376,6 +398,20 @@ class SettingsActivity : ComponentActivity() {
             SwitchRow("Feel the swipe", "Ticks as you pass keys and corners.", Prefs.SWIPE_FEEL, prefs.swipeFeel)
             SwitchRow("Word tick", "A light buzz when a swipe is read.", Prefs.WORD_TICK, prefs.wordTick)
             SwitchRow("Swipe trails", "Show each thumb's path.", Prefs.TRAILS, prefs.trails)
+            SwitchRow("Key popup", "Show the letter above your finger.", Prefs.KEY_PREVIEW, prefs.keyPreview)
+        }
+    }
+
+    @Composable
+    private fun TimingGroup() {
+        Group("Timing") {
+            SliderRow("Long-press delay", null, prefs.longPressMs, 100..700, 10, " ms", Prefs.LONG_PRESS_MS)
+            SliderRow(
+                "Pause inside a word",
+                "How long both thumbs can lift mid-word.",
+                prefs.graceMs, 0..300, 10, " ms", Prefs.GRACE_MS,
+            )
+            Spacer(Modifier.height(4.dp))
         }
     }
 
@@ -544,14 +580,19 @@ class SettingsActivity : ComponentActivity() {
     // ---- building blocks ----
 
     @Composable
-    private fun Group(title: String?, content: @Composable ColumnScope.() -> Unit) {
+    private fun Group(title: String?, note: String? = null, content: @Composable ColumnScope.() -> Unit) {
         if (title != null) {
-            Text(
-                title,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(start = 20.dp, top = 28.dp, bottom = 8.dp),
-            )
+            Row(Modifier.padding(start = 20.dp, end = 20.dp, top = 28.dp, bottom = 8.dp), verticalAlignment = Alignment.Bottom) {
+                Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                if (note != null) {
+                    Text(
+                        note,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
+                }
+            }
         } else {
             Spacer(Modifier.height(16.dp))
         }

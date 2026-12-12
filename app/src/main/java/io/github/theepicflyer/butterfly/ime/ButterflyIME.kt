@@ -257,24 +257,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
 
     private fun applyPrefs() {
         val kv = keyboard ?: return
-        kv.layoutMode = prefs.layoutMode
-        kv.halfFraction = prefs.splitWidth / 100f
-        kv.splitEdgeDp = prefs.splitEdge.toFloat()
-        kv.keyHeightDp = prefs.keyHeight.toFloat()
-        kv.haptics.strength = prefs.vibration
-        kv.haptics.swipeFeel = prefs.swipeFeel
-        kv.trails = prefs.trails
-        kv.graceMs = prefs.graceMs.toLong()
-        kv.longPressMs = prefs.longPressMs.toLong()
-        kv.keyPreview = prefs.keyPreview
-        kv.symbolHints = prefs.symbolHints
-        kv.numberRow = prefs.numberRow
-        kv.emojiKey = prefs.emojiKey
-        kv.stagger = prefs.splitStagger
-        kv.apostropheKey = prefs.apostropheKey
-        kv.compact = prefs.oneRow
-        kv.oneRowHeight = prefs.oneRowHeight / 100f
-        kv.barKeys = prefs.oneRowBarKeys
+        kv.applyPrefs(prefs)
         kv.rebuild()
         strip?.recording = recording
         strip?.compact = prefs.oneRow
