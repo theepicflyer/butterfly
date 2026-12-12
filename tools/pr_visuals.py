@@ -1,22 +1,17 @@
 #!/usr/bin/env python3
-"""Screenshots and clips of a PR's change, for its description (see the root CLAUDE.md).
+"""Pictures for a PR's description (see the root CLAUDE.md). Nothing runs this on its own: whoever
+writes the PR decides what its change needs (a before/after of the one screen it changes, a GIF
+of new motion, a phone screenshot, or nothing) and puts that in the description.
 
-CI (the `visuals` job in .github/workflows/build.yml) runs the three steps on every PR:
+  diff     compare two screenshot folders (main's app/build/screenshots and the branch's) and
+           list what changed; writes before/after copies, and GIFs of changed frame folders, to
+           --out, to look at and pick from
+  gif      a GIF of a folder of numbered frames (000.png, 001.png, ...)
+  publish  push a folder to the `pr-visuals` branch under pr-<N>/<dest>/ and print the URLs of
+           its files for the description (raw.githubusercontent.com)
 
-  render   compare the PR's screenshots (app/build/screenshots from the tests) with main's,
-           write the changed ones (before/after PNGs, and GIFs of changed frame folders) to
-           --out, and print the description section as Markdown
-  publish  push a folder to the `pr-visuals` branch under pr-<N>/<dest>/, where the
-           description's images are served from (raw.githubusercontent.com)
-  body     put the section into the PR description, between the markers below
-
-A session can run them by hand too, for example to add a phone screenshot:
-  python3 tools/pr_visuals.py publish --pr 35 --dir shots --dest manual
-prints the image URLs; pr-<N>/manual/ is kept when CI publishes a new run.
-
-Needs Pillow (`pip install pillow`). Stills are app/build/screenshots/*.png (and in subfolders
-that aren't frame folders); a folder of numbered frames (000.png, 001.png, ...) is an animation,
-played at the frame rate in its fps.txt (30 without one).
+Needs Pillow (`pip install pillow`). A folder of numbered frames is an animation, played at the
+frame rate in its fps.txt (30 without one).
 """
 import argparse
 import json
@@ -29,12 +24,6 @@ import urllib.request
 from pathlib import Path
 
 BRANCH = "pr-visuals"
-START = "<!-- butterfly-visuals:start -->"
-END = "<!-- butterfly-visuals:end -->"
-# Shown on every PR, so a reviewer always sees the keyboard as this PR renders it.
-OVERVIEW = ["keyboard-unfolded.png", "keyboard-folded.png"]
-MAX_STILLS = 10
-MAX_ANIMATIONS = 4
 GIF_WIDTH = 480
 FRAME = re.compile(r"^\d+\.png$")
 
@@ -96,94 +85,46 @@ def flat(rel):
     return rel.replace("/", "__")
 
 
-def render(args):
+def diff(args):
     import shutil
 
     before_dir, after_dir, out = Path(args.before), Path(args.after), Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    have_before = before_dir.is_dir() and any(before_dir.rglob("*.png"))
-    b_stills, b_anims = scan(before_dir if have_before else None)
+    b_stills, b_anims = scan(before_dir)
     a_stills, a_anims = scan(after_dir)
-    url = args.base_url.rstrip("/")
+    changed = [r for r in sorted(a_stills) if r in b_stills and differs(b_stills[r], a_stills[r])]
+    added = [r for r in sorted(a_stills) if r not in b_stills]
+    removed = sorted(set(b_stills) - set(a_stills)) + [r + "/" for r in sorted(set(b_anims) - set(a_anims))]
+    for rel in changed:
+        shutil.copyfile(b_stills[rel], out / ("before__" + flat(rel)))
+    for rel in changed + added:
+        shutil.copyfile(a_stills[rel], out / ("after__" + flat(rel)))
+    anim_changed, anim_added = [], []
+    for rel, frames in sorted(a_anims.items()):
+        old = b_anims.get(rel)
+        if old is None:
+            anim_added.append(rel)
+        elif len(old) != len(frames) or any(differs(x, y) for x, y in zip(old, frames)):
+            anim_changed.append(rel)
+            gif(old, out / ("before__" + flat(rel) + ".gif"), fps(before_dir / rel))
+        else:
+            continue
+        gif(frames, out / ("after__" + flat(rel) + ".gif"), fps(after_dir / rel))
+    for name, items in (("changed", changed), ("new", added), ("animation changed", anim_changed),
+                        ("animation new", anim_added), ("no longer rendered", removed)):
+        for rel in items:
+            print(f"{name}: {rel}")
+    same = len(a_stills) - len(changed) - len(added) + len(a_anims) - len(anim_changed) - len(anim_added)
+    print(f"{same} the same; copies and GIFs in {out}")
 
-    def img(name, width=None):
-        w = f' width="{width}"' if width else ""
-        return f'<img src="{url}/{name}"{w} alt="{name}">'
 
-    def copy(src, name):
-        shutil.copyfile(src, out / name)
-        return name
-
-    lines = [START, "## Screenshots", ""]
-    head = f"Rendered by the tests in CI for {args.sha[:7]}" if args.sha else "Rendered by the tests"
-    if not a_stills and not a_anims:
-        lines += [f"_{head}, but this run made no screenshots (did the tests fail?)._", END]
-        return "\n".join(lines)
-    lines += [f"_{head}{', compared with main' if have_before else ''}. CI rewrites this section on every push._", ""]
-
-    changed, added = [], []
-    if have_before:
-        for rel, p in sorted(a_stills.items()):
-            if rel not in b_stills:
-                added.append(rel)
-            elif differs(b_stills[rel], p):
-                changed.append(rel)
-        removed = sorted(set(b_stills) - set(a_stills)) + sorted(set(b_anims) - set(a_anims))
-        anim_changed, anim_added = [], []
-        for rel, frames in sorted(a_anims.items()):
-            old = b_anims.get(rel)
-            if old is None:
-                anim_added.append(rel)
-            elif len(old) != len(frames) or any(differs(x, y) for x, y in zip(old, frames)):
-                anim_changed.append(rel)
-
-        shown = 0
-        for rel in changed + added:
-            if shown == MAX_STILLS:
-                break
-            shown += 1
-            a = copy(a_stills[rel], "after__" + flat(rel))
-            if rel in b_stills:
-                b = copy(b_stills[rel], "before__" + flat(rel))
-                lines += [f"**{rel}** (changed)", "", "| Before | After |", "|---|---|", f"| {img(b, 400)} | {img(a, 400)} |", ""]
-            else:
-                lines += [f"**{rel}** (new)", "", img(a, 400), ""]
-        rest = (changed + added)[shown:]
-        if rest:
-            lines += ["Also changed: " + ", ".join(f"`{r}`" for r in rest), ""]
-
-        for i, rel in enumerate(anim_changed + anim_added):
-            if i == MAX_ANIMATIONS:
-                lines += ["Also changed: " + ", ".join(f"`{r}/`" for r in (anim_changed + anim_added)[i:]), ""]
-                break
-            folder = after_dir / rel
-            a = "after__" + flat(rel) + ".gif"
-            gif(a_anims[rel], out / a, fps(folder))
-            if rel in b_anims:
-                b = "before__" + flat(rel) + ".gif"
-                gif(b_anims[rel], out / b, fps(before_dir / rel))
-                lines += [f"**{rel}/** (animation, changed)", "", "| Before | After |", "|---|---|", f"| {img(b)} | {img(a)} |", ""]
-            else:
-                lines += [f"**{rel}/** (animation, new)", "", img(a), ""]
-
-        if removed:
-            lines += ["No longer rendered: " + ", ".join(f"`{r}`" for r in removed), ""]
-        if not (changed or added or anim_changed or anim_added or removed):
-            lines += ["No rendered screen changed compared with main.", ""]
-        n = len(a_stills) - len(changed) - len(added)
-        m = len(a_anims) - len(anim_changed) - len(anim_added)
-        lines += [f"{n} other screenshot{'s' * (n != 1)} and {m} animation{'s' * (m != 1)} are the same as on main.", ""]
-    else:
-        lines += ["Main's screenshots weren't available for a comparison, so nothing is marked as changed.", ""]
-
-    overview = [r for r in OVERVIEW if r in a_stills]
-    if overview:
-        lines += ["<details><summary>The keyboard as this PR renders it</summary>", ""]
-        for rel in overview:
-            lines += [img(copy(a_stills[rel], "now__" + flat(rel)), 640), ""]
-        lines += ["</details>", ""]
-    lines.append(END)
-    return "\n".join(lines)
+def gif_cmd(args):
+    folder = Path(args.dir)
+    frames = sorted(p for p in folder.glob("*.png") if FRAME.match(p.name))
+    if len(frames) < 2:
+        sys.exit(f"no numbered frames in {folder}")
+    gif(frames, Path(args.out), args.fps or fps(folder))
+    print(args.out)
 
 
 def git(*a, env=None, check=True):
@@ -202,12 +143,15 @@ def open_prs(repo, token):
 
 def publish(args):
     """Puts --dir at pr-<N>/<dest>/ on the pr-visuals branch, as a single commit with no history
-    (the branch only serves files), keeping other PRs' files and this PR's `manual` folder, and
-    dropping this PR's older runs and the folders of closed PRs."""
+    (the branch only serves files), replacing what was at that path. Everything else stays,
+    except the folders of closed PRs."""
     src = Path(args.dir)
     files = sorted(p for p in src.rglob("*") if p.is_file())
     prefix = f"pr-{args.pr}/{args.dest}"
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    if not token:
+        got = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True)
+        token = got.stdout.strip() if got.returncode == 0 else None
     try:  # without the list, closed PRs' folders just stay until a later run
         keep_prs = open_prs(args.repo, token) | {args.pr} if token else None
     except OSError as e:
@@ -226,10 +170,8 @@ def publish(args):
                 if not m:
                     continue
                 pr = int(m.group(1))
-                sub = rest.split("/", 1)[0]
-                stale_run = pr == args.pr and sub not in ("manual", args.dest)
                 closed = keep_prs is not None and pr not in keep_prs
-                if stale_run or closed or path.startswith(prefix + "/"):
+                if closed or path.startswith(prefix + "/"):
                     git("rm", "-q", "--cached", path, env=env)
             for p in files:
                 sha = git("hash-object", "-w", str(p))
@@ -258,44 +200,24 @@ def api(path, token, method="GET", body=None):
         return json.load(r)
 
 
-def body(args):
-    token = os.environ["GH_TOKEN"]
-    section = Path(args.section).read_text().strip()
-    path = f"/repos/{args.repo}/pulls/{args.pr}"
-    old = api(path, token).get("body") or ""
-    if START in old and END in old:
-        new = old[: old.index(START)] + section + old[old.index(END) + len(END):]
-    else:
-        new = old.rstrip() + ("\n\n" if old.strip() else "") + section + "\n"
-    if new != old:
-        api(path, token, "PATCH", {"body": new})
-
-
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    r = sub.add_parser("render")
-    r.add_argument("--before", required=True, help="main's screenshots folder (may be missing)")
-    r.add_argument("--after", required=True, help="the PR's screenshots folder")
-    r.add_argument("--out", required=True, help="where to write the images to publish")
-    r.add_argument("--base-url", required=True, help="URL the --out folder will be served at")
-    r.add_argument("--sha", default="")
+    d = sub.add_parser("diff")
+    d.add_argument("--before", required=True, help="main's screenshots folder")
+    d.add_argument("--after", required=True, help="the branch's screenshots folder")
+    d.add_argument("--out", required=True, help="where to write the copies and GIFs")
+    g = sub.add_parser("gif")
+    g.add_argument("--dir", required=True, help="folder of numbered frames")
+    g.add_argument("--out", required=True, help="the GIF to write")
+    g.add_argument("--fps", type=float, default=0, help="frame rate (default: fps.txt, else 30)")
     p = sub.add_parser("publish")
     p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "theepicflyer/butterfly"))
     p.add_argument("--pr", type=int, required=True)
     p.add_argument("--dir", required=True)
-    p.add_argument("--dest", required=True, help="subfolder under pr-<N>/, e.g. run-123 or manual")
-    b = sub.add_parser("body")
-    b.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "theepicflyer/butterfly"))
-    b.add_argument("--pr", type=int, required=True)
-    b.add_argument("--section", required=True, help="file with the Markdown from render")
+    p.add_argument("--dest", required=True, help="subfolder under pr-<N>/, e.g. settings or phone")
     args = ap.parse_args()
-    if args.cmd == "render":
-        print(render(args))
-    elif args.cmd == "publish":
-        publish(args)
-    else:
-        body(args)
+    {"diff": diff, "gif": gif_cmd, "publish": publish}[args.cmd](args)
 
 
 if __name__ == "__main__":
