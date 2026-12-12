@@ -24,6 +24,7 @@
 - Shrink the letters to a single row when you need the screen.
 - Feel a soft tick for each key your thumb crosses.
 - Swipe your own way: it learns where your thumbs actually land.
+- Reach past the middle: each half also types the three letters just beyond it.
 - Get suggestions that learn your words, plus an optional on-phone language model that picks the word that fits the sentence.
 - Hold a key for symbols and accents, or slide along the space bar to move the cursor.
 

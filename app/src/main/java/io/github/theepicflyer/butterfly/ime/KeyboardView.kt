@@ -105,6 +105,13 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     var apostropheKey = false
         set(value) { if (field != value) { field = value; rebuild() } }
 
+    /**
+     * Draw the split halves' seam keys (Y H B on the left, T G V on the right,
+     * [KeyGeometry.altX]). They type whether drawn or not.
+     */
+    var showSeamKeys = false
+        set(value) { if (field != value) { field = value; rebuild() } }
+
     /** A dedicated emoji key on the letters page. Without it, comma shows that holding it opens emoji. */
     var emojiKey = false
         set(value) { if (field != value) { field = value; rebuild() } }
@@ -157,6 +164,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         emojiKey = prefs.emojiKey
         stagger = prefs.splitStagger
         apostropheKey = prefs.apostropheKey
+        showSeamKeys = prefs.showSeamKeys
         compact = prefs.oneRow
         oneRowHeight = prefs.oneRowHeight / 100f
         barKeys = prefs.oneRowBarKeys
@@ -244,8 +252,8 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     val centerGap: Pair<Float, Float>?
         get() {
             val m = model?.takeIf { it.split } ?: return null
-            val from = m.keys.filter { it.spec.half == 0 }.maxOfOrNull { it.right } ?: return null
-            val to = m.keys.filter { it.spec.half == 1 }.minOfOrNull { it.left } ?: return null
+            val from = m.drawn.filter { it.spec.half == 0 }.maxOfOrNull { it.right } ?: return null
+            val to = m.drawn.filter { it.spec.half == 1 }.minOfOrNull { it.left } ?: return null
             return from to to
         }
 
@@ -258,6 +266,9 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     /** The key with [code] on [half] (0 left, 1 right), e.g. one of the two split spaces. */
     fun keyFor(code: Int, half: Int): PlacedKey? =
         model?.keys?.firstOrNull { it.code == code && it.spec.half == half } ?: keyFor(code)
+
+    /** The seam key for [code] ([KeyboardModel.seamKeys]), drawn or not. */
+    fun seamKeyFor(code: Int): PlacedKey? = model?.seamKeys?.firstOrNull { it.code == code }
 
     fun rebuild() {
         model = null
@@ -299,6 +310,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         barKeys = barKeys,
         barH = SuggestionStrip.HEIGHT_DP * density,
         barInset = SuggestionStrip.iconWidth(SuggestionStrip.HEIGHT_DP * density),
+        seamShown = showSeamKeys,
     )
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -810,7 +822,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             return
         }
         if (m.oneRow) drawRowBackdrop(canvas, m)
-        for (k in m.keys) {
+        for (k in m.drawn) {
             val strip = m.stripOf(k)
             if (strip != null) drawRowLetter(canvas, m, k, strip, k in pressed, upper) else drawKey(canvas, m, k, k in pressed, upper)
         }
@@ -914,10 +926,10 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         canvas.clipRect(0f, top, width.toFloat(), height.toFloat())
         drawMorphRules(canvas, from, to, 1 - t, h)
         drawMorphRules(canvas, to, from, t, h)
-        val pending = to.keys.toMutableList()
+        val pending = to.drawn.toMutableList()
         val gone = ArrayList<PlacedKey>()
         val pairs = ArrayList<Pair<PlacedKey, PlacedKey>>()
-        for (f in from.keys) {
+        for (f in from.drawn) {
             val id = morphCode(from, f)
             val r = pending.firstOrNull { morphCode(to, it) == id && it.spec.half == f.spec.half }
             if (r == null) gone.add(f) else pairs.add(f to r).also { pending.remove(r) }

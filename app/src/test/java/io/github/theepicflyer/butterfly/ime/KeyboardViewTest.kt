@@ -289,6 +289,51 @@ class KeyboardViewTest {
         assertTrue(rec.gestures.isEmpty())
     }
 
+    /**
+     * Split, each half has hidden keys for the other half's letters next to the gap: a tap just
+     * past V types B, just before Y types T. They sit where the decoder has them, and are drawn
+     * only when asked.
+     */
+    @Test
+    fun seamKeysTypeAndShowWhenAsked() {
+        val rec = Recorder()
+        val kv = keyboard(2076, rec)
+        val touch = Touch(kv)
+        val v = kv.keyFor('v'.code)!!
+        val y = kv.keyFor('y'.code)!!
+        val keyW = v.right - v.left
+        val keyH = v.bottom - v.top
+        touch.press(0, v.right + keyW * 0.2f, v.cy, 1000)
+        touch.release(0, 1060)
+        touch.press(1, y.left - keyW * 0.2f, y.cy, 1100)
+        touch.release(1, 1150)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
+        assertEquals(listOf("b", "bt", "bt."), rec.taps)
+        // On V itself, still V.
+        touch.press(0, v.right - keyW * 0.1f, v.cy, 2000)
+        touch.release(0, 2060)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
+        assertEquals("v.", rec.taps.last())
+        val geo = kv.geometry!!
+        for (c in "yhbtgv") {
+            val k = kv.seamKeyFor(c.code)!!
+            assertEquals(geo.altX[c - 'a'], k.cx / keyW, 0.01f)
+            assertEquals(geo.altY[c - 'a'], k.cy / keyH, 0.01f)
+        }
+        // Folded, the full layout: none.
+        assertEquals(null, keyboard(1080, Recorder()).seamKeyFor('b'.code))
+        // The middle the bar keeps free is between the drawn keys.
+        val gap = kv.centerGap!!
+        kv.showSeamKeys = true
+        kv.measure(View.MeasureSpec.makeMeasureSpec(2076, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
+        kv.layout(0, 0, 2076, kv.measuredHeight)
+        assertTrue(kv.centerGap!!.first > gap.first && kv.centerGap!!.second < gap.second)
+        val bmp = Bitmap.createBitmap(2076, kv.measuredHeight, Bitmap.Config.ARGB_8888)
+        kv.draw(Canvas(bmp))
+        val out = File("build/screenshots").apply { mkdirs() }
+        File(out, "keyboard-unfolded-seam-keys.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
     @Test
     fun keyPressDuringSwipeWaitsForTheWord() {
         val rec = Recorder()
