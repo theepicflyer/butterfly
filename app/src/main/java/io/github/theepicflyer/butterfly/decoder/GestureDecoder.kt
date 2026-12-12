@@ -58,8 +58,11 @@ class GestureDecoder(private val lex: Lexicon) {
         /** Weight of the word-frequency prior. */
         var lmWeight = 1.1f
 
-        /** Start/end keys considered: nearest key plus those up to this much farther away. */
-        var endpointMargin = 0.75f
+        /**
+         * Start/end keys considered: nearest key plus those up to this much farther away. A thumb
+         * often starts or ends past the edge of the key it means, nearer the next one.
+         */
+        var endpointMargin = 0.9f
         var endpointRadius = 1.5f
 
         /** Strokes that move less than this (key units) are taps. */
@@ -95,9 +98,22 @@ class GestureDecoder(private val lex: Lexicon) {
          */
         var driftFixed = 5f
         var driftWeight = 1f
+
+        /**
+         * Skip words that can't make the list: the same results, faster. Off only to check that
+         * ([DecoderAccuracyTest.pruningChangesNothing]).
+         */
+        var prune = true
     }
 
     val params = Params()
+
+    /**
+     * While scoring a word in the first pass of [decode]: the spatial cost at or above which it
+     * can't make the list (its prior less the list's worst score), or INF. Lower bounds on the
+     * cost are checked against it to stop early ([chunkCost], [assignCost]).
+     */
+    private var budget = INF
 
     class Result(val entry: Lexicon.Entry, val score: Float) {
         override fun toString() = "${entry.display}(${"%.2f".format(score)})"
@@ -196,7 +212,9 @@ class GestureDecoder(private val lex: Lexicon) {
         val multi = preps.size >= 2
         val pr = if (multi) Pruning(preps) else null
 
-        val k = max(params.rerank, maxResults)
+        // One stroke has no timing re-rank, so only the results themselves need keeping: the
+        // shorter list makes the budget tighter.
+        val k = if (multi || !params.prune) max(params.rerank, maxResults) else maxResults
         val topIdx = IntArray(k)
         val topScore = FloatArray(k)
         var topN = 0
@@ -208,13 +226,17 @@ class GestureDecoder(private val lex: Lexicon) {
             val spatial: Float
             if (pr != null) {
                 if (!pr.admits(w, e)) continue
+                budget = if (topN == k && params.prune) params.lmWeight * lex.prior(w, context) - topScore[worstPos] else INF
                 spatial = assignCost(e, preps, geo, withTiming = false)
+                budget = INF
             } else {
                 val p = preps[0]
                 if ((p.startMask and (1 shl firstAll[w].toInt())) == 0 ||
                     (p.endMask and (1 shl lastAll[w].toInt())) == 0
                 ) continue
+                budget = if (topN == k && params.prune) params.lmWeight * lex.prior(w, context) - topScore[worstPos] else INF
                 spatial = singleCost(e, p, geo)
+                budget = INF
             }
             if (spatial >= INF) continue
             val score = -spatial + params.lmWeight * lex.prior(w, context)
@@ -380,11 +402,13 @@ class GestureDecoder(private val lex: Lexicon) {
         aGeo = geo
         aTiming = withTiming
         aLeaves = 0
-        aBest = INF
+        // Assignments costing the budget or more can't put the word on the list: cut them early.
+        val limit = if (withTiming) INF else budget
+        aBest = limit
         memoN = 0
         if (withTiming) lastLetterTimes = FloatArray(aN)
         search(0, Float.NEGATIVE_INFINITY, 0)
-        return aBest
+        return if (aBest >= limit) INF else aBest
     }
 
     /**
@@ -607,7 +631,27 @@ class GestureDecoder(private val lex: Lexicon) {
         if (p.isTap && nv > 1) return INF
 
         val m = buildTemplate(nv)
-        val c = dtw(p, m, track)
+        // The cost is at least the endpoint term plus the DTW term (every term is >= 0): with a
+        // budget, the DTW stops as soon as its partial cost shows the total can't come in under it.
+        // A word's strokes share the budget, so one stroke over it rules the word out too.
+        var limit = INF
+        if (budget < INF) {
+            var e2 = 0f
+            if (params.endpointWeight > 0f) {
+                val sx = p.x[0] - vx[0]
+                val sy = p.y[0] - vy[0]
+                e2 = sx * sx + sy * sy
+                if (!p.isTap) {
+                    val ex = p.x[p.n - 1] - vx[nv - 1]
+                    val ey = p.y[p.n - 1] - vy[nv - 1]
+                    e2 += ex * ex + ey * ey
+                }
+            }
+            val left = budget - params.endpointWeight * e2 / (params.sigma * params.sigma)
+            if (left <= 0f) return INF
+            limit = params.sigma * (p.n + m) * sqrt(left / (1f + params.lengthWeight * p.length))
+        }
+        val c = dtw(p, m, track, limit)
         if (track) {
             for (v in 0 until nv) vertexTime[v] = hitTime(p, v)
             for (i in from until to) {
@@ -702,9 +746,9 @@ class GestureDecoder(private val lex: Lexicon) {
     /**
      * Symmetric DTW between the stroke and the template in tx/ty, normalized to an average
      * distance. With [track], fills [minI] with the earliest stroke sample aligned to each
-     * template sample.
+     * template sample. INF as soon as every path's cost so far reaches [limit] (unnormalized).
      */
-    private fun dtw(p: Prep, m: Int, track: Boolean): Float {
+    private fun dtw(p: Prep, m: Int, track: Boolean, limit: Float = INF): Float {
         val n = p.n
         val ux = p.x
         val uy = p.y
@@ -739,6 +783,12 @@ class GestureDecoder(private val lex: Lexicon) {
                 if (j > 0) best = min(best, d[row + j - 1] + dist)
                 if (i > 0 && j > 0) best = min(best, d[row - m + j - 1] + 2f * dist)
                 d[row + j] = best
+            }
+            if (limit < INF) {
+                // Every path crosses this row, and its cost only grows from here.
+                var rowMin = INF
+                for (j in 0 until m) rowMin = min(rowMin, d[row + j])
+                if (rowMin >= limit) return INF
             }
         }
         val total = d[(n - 1) * m + m - 1]

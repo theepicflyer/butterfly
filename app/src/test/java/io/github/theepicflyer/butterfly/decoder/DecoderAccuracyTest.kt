@@ -117,6 +117,26 @@ class DecoderAccuracyTest {
         assertTrue("uniform top-3 $unif", unif.top3 >= 0.89)
     }
 
+    /**
+     * [GestureDecoder.Params.prune] only skips words that can't make the list: the eight results
+     * the keyboard asks for are the same with it off, on every layout, one finger and two thumbs.
+     */
+    @Test
+    fun pruningChangesNothing() {
+        val on = GestureDecoder(lex)
+        val off = GestureDecoder(lex).apply { params.prune = false }
+        for ((geo, seed) in listOf(splitGeo to 41L, fullGeo to 42L, rowSplitGeo to 43L, rowFullGeo to 44L)) {
+            val sim = GestureSimulator(geo, seed).apply { posSd = 0.25 }
+            for ((i, w) in (uniform(60, seed) + frequencyWeighted(60, seed)).withIndex()) {
+                val strokes = if (i % 2 == 0) sim.twoThumbs(w) else sim.oneFinger(w)
+                val a = on.decode(strokes, geo, 8)
+                val b = off.decode(strokes, geo, 8)
+                assertEquals("$w", b.map { it.entry.display }, a.map { it.entry.display })
+                for (j in a.indices) assertEquals("$w", b[j].score, a[j].score, 1e-4f)
+            }
+        }
+    }
+
     @Test
     fun twoThumbsOnFullLayout() {
         val dec = GestureDecoder(lex)

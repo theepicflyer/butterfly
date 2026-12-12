@@ -119,9 +119,10 @@ class RecordedSwipesTest {
 
     companion object {
         /**
-         * Just below the combined score, 75.4% of 556. `collected-2026-12-04.jsonl` (137 swipes,
-         * 80 folded and 57 split, mostly two thumbs) scores 76.6%; `-2` (19 swipes) 94.7%;
-         * `collected-2026-12-11.jsonl` (408, 242 folded and 166 split, 0.15.0 with lm-2) 74.0%.
+         * Just below the combined score, 76.3% of 556 (75.4% before `endpointMargin` went from 0.75
+         * to 0.9). `collected-2026-12-04.jsonl` (137 swipes, 80 folded and 57 split, mostly two
+         * thumbs) scores 78.1%; `-2` (19 swipes) 94.7%; `collected-2026-12-11.jsonl` (408, 242
+         * folded and 166 split, 0.15.0 with lm-2) 74.8%.
          * Some labels in all three were moved by hand to the word actually swiped. In the first,
          * the screen counted words in the field, and unfolding mid-phrase lost one. In the second,
          * it counted only swipes, so words tapped with two thumbs ("the", "is", "of") were missed.
@@ -130,19 +131,20 @@ class RecordedSwipesTest {
          * runs): 21 were moved, with the original in `was`, and 8 that couldn't be placed have no
          * label (skipped).
          */
-        const val MIN_TOP1 = 0.75
+        const val MIN_TOP1 = 0.76
 
         /**
-         * With the language model (see [recordedSwipesWithContext]): just below 82.9% of 556
-         * with butterfly-lm-3 (44M, distilled from lm-2, 8-bit, through the app's runtime; lm-2
-         * scored 83.1%).
+         * With the language model (see [recordedSwipesWithContext]): just below 84.5% of 556
+         * with butterfly-lm-3 (44M, distilled from lm-2, 8-bit, through the app's runtime). With
+         * the 0.75 `endpointMargin` it scored 82.9%, and lm-2 83.1%.
          */
-        const val MIN_TOP1_LM = 0.82
+        const val MIN_TOP1_LM = 0.84
 
         /**
          * [learningWhereThumbsLand] gains at least this share of the swipes. With butterfly-lm-3:
-         * 82.9% -> 87.8% of 556, most of it on the split swipes of 2026-12-11 (73% -> 87%), made
+         * 84.5% -> 89.4% of 556, most of it on the split swipes of 2026-12-11 (77% -> 89%), made
          * with the row stagger off and the right thumb landing where staggered keys would be.
+         * With the 0.75 `endpointMargin`: 82.9% -> 87.8%.
          */
         const val MIN_LEARNED_GAIN = 0.03
     }
