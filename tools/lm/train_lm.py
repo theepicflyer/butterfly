@@ -234,6 +234,8 @@ def main():
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--compile", action="store_true")
     ap.add_argument("--keep", action="store_true", help="also keep every evaluated checkpoint, in OUT_DIR/step-N")
+    ap.add_argument("--grad-ckpt", action="store_true",
+                    help="recompute each layer in the backward pass instead of keeping its activations (bigger models)")
     a = ap.parse_args()
 
     # Leave room for the display, which shares the card.
@@ -245,6 +247,8 @@ def main():
     tok = AutoTokenizer.from_pretrained(a.model)
     model = AutoModelForCausalLM.from_pretrained(a.model, torch_dtype=torch.float32, attn_implementation="sdpa").cuda()
     model.config.use_cache = False
+    if a.grad_ckpt:
+        model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
     bos = tok.bos_token_id if tok.bos_token_id is not None else 0
     ev = Eval(tok, a.eval, a.assets)
     ckpt = f"{a.out}/ckpt.pt"
