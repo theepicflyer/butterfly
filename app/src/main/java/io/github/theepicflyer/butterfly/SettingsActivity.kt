@@ -363,6 +363,7 @@ class SettingsActivity : ComponentActivity() {
             SliderRow("Edge margin", null, prefs.splitEdge, 0..40, 1, " dp", Prefs.SPLIT_EDGE)
             SwitchRow("Stagger rows", "Offset rows like a regular keyboard.", Prefs.SPLIT_STAGGER, prefs.splitStagger)
             SwitchRow("Apostrophe key", "Next to L.", Prefs.APOSTROPHE_KEY, prefs.apostropheKey)
+            SwitchRow("Show borrowed keys", "Y H B left, T G V right, even hidden.", Prefs.SEAM_KEYS, prefs.showSeamKeys)
         }
     }
 

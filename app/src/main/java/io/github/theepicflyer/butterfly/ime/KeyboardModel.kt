@@ -16,8 +16,13 @@ object Codes {
     const val SPACE = ' '.code
 }
 
-/** A key in layout units: x/w in key widths, y/h in rows. [half] is 0 (left/whole) or 1 (right). */
-class KeySpec(val label: String, val code: Int, val half: Int, val x: Float, val y: Float, val w: Float = 1f) {
+/**
+ * A key in layout units: x/w in key widths, y/h in rows. [half] is 0 (left/whole) or 1 (right).
+ * A [seam] key is a split half's second key for a letter of the other half
+ * ([KeyGeometry.altX], [KeyboardModel.seamKeys]): it types like the letter's own key, but is
+ * drawn only if asked ([KeyboardModel.seamShown]).
+ */
+class KeySpec(val label: String, val code: Int, val half: Int, val x: Float, val y: Float, val w: Float = 1f, val seam: Boolean = false) {
     val isLetter: Boolean get() = code in 'a'.code..'z'.code
 
     /** Types a character (letters, digits, punctuation), as opposed to space and function keys. */
@@ -386,7 +391,17 @@ class KeyboardModel(
     val page: Page,
     /** The one-row layout was asked for (it shows only on the letters page). */
     val compact: Boolean = false,
+    /** Split letters page: the seam keys ([KeySpec.seam]), not among [keys]. They type, drawn or not. */
+    val seamKeys: List<PlacedKey> = emptyList(),
+    /** [seamKeys] are drawn. */
+    val seamShown: Boolean = false,
 ) {
+    /** The keys drawn: [keys], and the seam keys if shown. */
+    val drawn: List<PlacedKey> = if (seamShown) keys + seamKeys else keys
+
+    /** Every key a touch can land on: [keys] and [seamKeys]. */
+    private val targets: List<PlacedKey> = keys + seamKeys
+
     /**
      * One-row letters page: the area of each letter group ([KeySpec.group]), indexed by group.
      * Empty on other layouts.
@@ -421,19 +436,11 @@ class KeyboardModel(
      * What a moving finger feels as one key ([SwipeFeel]): the key under it, or on the one-row
      * layout its letter's column, so a swipe ticks about as often as on the other layouts.
      */
-    fun feelKeyAt(x: Float, y: Float): PlacedKey? = keyAt(x, y)?.let { columns.getOrNull(it.spec.group) ?: it }
+    fun feelKeyAt(x: Float, y: Float): PlacedKey? =
+        keyAt(x, y)?.takeIf { it in drawn }?.let { columns.getOrNull(it.spec.group) ?: it }
 
-    /** Letter key centers in key units, for the decoders. */
-    val geometry: KeyGeometry by lazy {
-        val cx = FloatArray(26)
-        val cy = FloatArray(26)
-        for (k in keys) if (k.spec.isLetter) {
-            val i = k.code - 'a'.code
-            cx[i] = k.cx / keyW
-            cy[i] = k.cy / keyH
-        }
-        KeyGeometry(cx, cy)
-    }
+    /** Letter key centers in key units, for the decoders; it derives the seam keys from them. */
+    val geometry: KeyGeometry by lazy { geometryOf(keys, keyW, keyH) }
 
     val hasLetters: Boolean get() = page == Page.LETTERS
 
@@ -446,7 +453,7 @@ class KeyboardModel(
         var best: PlacedKey? = null
         var bestD = Float.MAX_VALUE
         val inBar = y < 0f && barKeys.isNotEmpty()
-        for (k in keys) {
+        for (k in targets) {
             if (k.spec.inBar != inBar) continue
             val d = k.distanceTo(x, y)
             if (d < bestD) {
@@ -474,6 +481,7 @@ class KeyboardModel(
          * @param barKeys one-row letters page: shift and delete go in the suggestion bar
          * @param barH height of the suggestion bar in px; keys there are placed above the view
          * @param barInset space at each end of the suggestion bar kept for its own icons, in px
+         * @param seamShown split letters page: draw the seam keys ([KeySpec.seam]), which type either way
          */
         fun place(
             page: Page,
@@ -494,6 +502,7 @@ class KeyboardModel(
             barKeys: Boolean = false,
             barH: Float = 0f,
             barInset: Float = 0f,
+            seamShown: Boolean = false,
         ): KeyboardModel {
             val specs = Layouts.build(page, split, numberRow, emojiKey, stagger, compact, apostrophe, barKeys)
             // Every page is as tall as the letters page, except on the one-row layout: there the
@@ -531,8 +540,42 @@ class KeyboardModel(
                     placed.add(PlacedKey(s, l, t, l + s.w * unit, t + rowH(s.y)))
                 }
             }
+            val seams = if (split && page == Page.LETTERS && !oneRow) seamKeys(placed, keyW, keyH) else emptyList()
             val height = topPad + totalH + bottomPad
-            return KeyboardModel(placed, keyW, keyH, width, height, split, page, compact)
+            return KeyboardModel(placed, keyW, keyH, width, height, split, page, compact, seams, seamShown)
+        }
+
+        private fun geometryOf(keys: List<PlacedKey>, keyW: Float, keyH: Float): KeyGeometry {
+            val cx = FloatArray(26)
+            val cy = FloatArray(26)
+            for (k in keys) if (k.spec.isLetter) {
+                val i = k.code - 'a'.code
+                cx[i] = k.cx / keyW
+                cy[i] = k.cy / keyH
+            }
+            return KeyGeometry(cx, cy)
+        }
+
+        /**
+         * The seam keys, where the decoder has them ([KeyGeometry.seamCopies]): a key's size,
+         * centered there, with the letter's hint and long-press characters.
+         */
+        private fun seamKeys(placed: List<PlacedKey>, keyW: Float, keyH: Float): List<PlacedKey> {
+            val geo = geometryOf(placed, keyW, keyH)
+            if (!geo.hasSeam) return emptyList()
+            val out = ArrayList<PlacedKey>()
+            for (k in 0 until 26) {
+                if (!geo.hasAlt(k)) continue
+                val own = placed.first { it.code == 'a'.code + k && it.spec.isLetter }
+                val spec = KeySpec(own.spec.label, own.code, geo.altSide(k), own.spec.x, own.spec.y, seam = true)
+                spec.hint = own.spec.hint
+                spec.popup = own.spec.popup
+                spec.popupFirst = own.spec.popupFirst
+                val x = geo.altX[k] * keyW
+                val y = geo.altY[k] * keyH
+                out.add(PlacedKey(spec, x - keyW / 2, y - (own.bottom - own.top) / 2, x + keyW / 2, y + (own.bottom - own.top) / 2))
+            }
+            return out
         }
     }
 }
