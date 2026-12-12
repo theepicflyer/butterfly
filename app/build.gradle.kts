@@ -83,8 +83,8 @@ android {
         applicationId = "io.github.theepicflyer.butterfly"
         minSdk = 29
         targetSdk = 36
-        versionCode = 33
-        versionName = "0.16.0"
+        versionCode = 36
+        versionName = "0.17.1"
 
         // The model runtime is the only native code: 64-bit ARM, every phone since about 2015.
         ndk { abiFilters += "arm64-v8a" }

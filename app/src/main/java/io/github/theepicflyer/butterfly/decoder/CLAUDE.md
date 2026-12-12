@@ -10,6 +10,12 @@ Pure Kotlin, no Android dependencies, so it runs fast in JVM unit tests. Coordin
 - `Lexicon.kt`: the dictionary (`assets/words_en.txt`, built by `tools/build_dictionary.py`), learned words, blocked words, completions. One entry per lowercase word; `display` is the form committed, `baseDisplay` the file's case ("Claude", "iPhone"), which "Forget learned words" goes back to. Entries are never removed, so `Entry.index` stays valid; it indexes the language model's per-word arrays.
 - Context: `GestureDecoder.decode`, `TapCorrector.correct`/`score` and `Lexicon.completions` take an optional `context`, priors from the language model indexed like the lexicon (see `lm/CLAUDE.md`). `Lexicon.prior(i, context)` uses it for the entries it covers (learned words added since keep their frequency) and adds the user boost either way. Null means word frequency, as before.
 - `NextWords.kt`: next-word suggestions. A table of up to 8 next words per word with P(next | word) (`assets/bigrams_en.txt`, built by `tools/build_bigrams.py` from web text: formal, and "it's"/"I'll" have nothing because the source has no apostrophes), plus pairs the user typed, which add n / (N + 2): typed once beats all but the strongest table pairs ("thank you" is 0.67). Not used to rank swipes or corrections. With the language model, `predict` takes its word probabilities instead of the table (the user's pairs still add), and works without a previous word.
+- `TouchOffsets.kt`: where this person's thumbs land on each key, learned from swiped words they kept, one table per layout (key centers relative to Q, so the number row and screen width share one). The IME decodes with `apply(geometry)`, which moves each key center by its learned offset. It learns the start and end of each stroke against the first and last letter that stroke swiped: on the split layout per half (a thumb's letters are those on its half), on the full layout from one-finger words only. A key's mean is pulled toward its half's mean while it has few samples (`PER_KEY` 3), the half's toward zero (`PER_HALF` 5); counts are capped (40 per key, 200 per half), so old samples fade; shifts are clamped to a key; samples over 1.5 keys off are skipped. One row moves x only. Replay (`RecordedSwipesTest.learningWhereThumbsLand`, learning only from earlier swipes whose word was in the top three), with lm-3 at the old 0.75 `endpointMargin`: 82.9% → 87.8% of 556 (at 0.9: 84.5% → 89.4%). By group: split 2026-12-11 73.0 → 87.4% (row stagger off; the right thumb landed about 0.4 key right, 0.9 on H, where staggered keys would be); folded 2026-12-04 78.8 → 86.3; split 2026-12-04 89.5 → 91.2; folded 2026-12-11 88.4 → 87.1. Variants tried on the same replay:
+  - Half-level only: 86.2%.
+  - Scaling the shift down: 0.7 gave 86.7%, 0.5 gave 86.2%; the folded loss went away, but split gained less.
+  - Separate tables for one-finger and two-thumb words, with two-thumb words learned on the full layout too: 86.0–86.2%.
+  - Shift clamped to 0.5 key: 87.1%.
+  - A fixed shift of the right half by the Dec 11 mean, with no learning: +3.7 points on Dec 11 but −5.8 on Dec 4. That is why the shift is learned, not fixed.
 - `KeyGeometry.kt`: letter key centers and which half each letter is on. `rowY` is set when every letter is on one row (the one-row layout); then `GestureDecoder` and `TapCorrector` move touches onto that row (`onRow`), so only x counts. Detected from the geometry, so recordings replay without a flag.
 
 ## One-row letters
@@ -53,10 +59,35 @@ Simulated noisy swipes (`DecoderAccuracyTest`), without the language model:
 
 Tapped words on one row are corrected right 97% of the time in simulation (taps aimed within 0.2 key widths). Decoding takes about 3 ms per word on a desktop JVM, two to three times that on one row. Real recordings: see `RecordedSwipesTest` above; with the model, `lm/CLAUDE.md`.
 
+## Margin and pruning (Dec 12 2026)
+
+- The owner: thumbs aim at a region, often the edge of a key or past it, not its center. The start/end masks were the hard limit on that. A key counts only if it is at most `endpointMargin` further than the nearest key. On the 2026-12-11 split swipes, the key meant wasn't even considered for 9% of stroke starts and ends.
+- `endpointMargin` 0.75 → 0.9. Collected recordings with lm-3: 82.9 → 84.5%, and with learned offsets (`TouchOffsets`) 87.8 → 89.4%. At 1.0: 86.7% and 89.6%. The simulator moved by ±0.5 point everywhere.
+- The owner's everyday recording (labels from outcomes, no context): 78.0 → 78.2%, and 79.4% with offsets (78.7% with offsets at 0.75).
+- Decode time is held down by pruning that changes no result (`Params.prune`, checked by `DecoderAccuracyTest.pruningChangesNothing`):
+  - One-stroke words keep only the results asked for, since they get no timing re-rank. A word is then dropped once a lower bound on its spatial cost reaches its prior less the list's worst score (`budget`).
+  - The bounds: the endpoint term first, then the DTW stops at a row whose cheapest cell is already over.
+  - Two-thumb assignments are cut against the same budget.
+- Desktop JVM, 8 results, as the keyboard asks:
+
+  | Swipe | Before | After |
+  |---|---|---|
+  | Split, two thumbs | 1.45 ms | 2.17 ms |
+  | Folded, one finger | 2.88 ms | 3.53 ms |
+
+  Margin 1.0 with pruning took 3.47 ms and 4.87 ms.
+- Things tried for "fuzzy" swipes that did nothing or hurt, on the collected recordings with offsets:
+  - Speed. In the recordings, thumbs pass keys they don't mean at a median 2.0× the stroke's median speed, against 0.9× at letters they mean. Still:
+    - Charging for slowdowns far from the word's keys, like corners: −1 to −4 points.
+    - Charging for middle letters the thumb went over fast: ±1 swipe.
+    - Resampling strokes partly by time, so slow parts weigh more: +0.1.
+  - Per-swipe translation, a whole stroke shifted: weak signal. Start and end offsets within a stroke correlate only 0.25 in x and 0.10 in y, so per-key learned offsets carry the aim.
+  - `endpointWeight` 0.6 and `sigma` 0.42: each about +0.7 with offsets at the 0.75 margin. On top of 0.9–1.0 they hurt the simulator's one-finger score, so they stay.
+
 ## Everyday recording (Dec 9 2026, 472 swipes, not checked in)
 
 - Exported from the owner's phone ("Record swipes"); it holds their own words, so it stays out of the repo (`~/.cache/butterfly-recordings/` on their machine). Labels come from outcomes (kept or picked, else retyped). Replayed without the words before them (the recording has no text), so the model can't help here; on the phone 76% were kept.
 - Split is the weak spot: 64% top-1 on 212 split swipes against 82% on 258 folded. Many split misses are the same word retried, and many have the right word second or third.
 - `cornerWeight` 1.5 → 1: split 64.2 → 67.9%, folded 82.2 → 82.6%, the collected recordings unchanged (78.8%; with the model 85.3 → 85.9%), the simulator within noise. 0.5 and 0.75 scored like 1.
-- `endpointMargin` 1.0 (from 0.75) added 1–2 points on both recordings but doubled decode time (two thumbs 1.7 → 3.7 ms, one finger 3.4 → 9.2 ms per word on a desktop JVM, and decoding runs on the main thread), so it stayed 0.75.
+- `endpointMargin` 1.0 (from 0.75) added 1–2 points on both recordings but doubled decode time (two thumbs 1.7 → 3.7 ms, one finger 3.4 → 9.2 ms per word on a desktop JVM, and decoding runs on the main thread), so it stayed 0.75. It is now 0.9 (Dec 12, see "Margin and pruning").
 - The other knobs (lm, sigma, ew, xw, tscale, lw, cr) each moved it by a point or less.

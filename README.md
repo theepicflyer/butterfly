@@ -23,6 +23,7 @@
 - Close the phone and it's a full keyboard you swipe with one finger.
 - Shrink the letters to a single row when you need the screen.
 - Feel a soft tick for each key your thumb crosses.
+- Swipe your own way: it learns where your thumbs actually land.
 - Get suggestions that learn your words, plus an optional on-phone language model that picks the word that fits the sentence.
 - Hold a key for symbols and accents, or slide along the space bar to move the cursor.
 
@@ -48,7 +49,7 @@ Butterfly is built for the Pixel 10 Pro Fold and types English only. Add the lan
 ## Privacy
 
 - Butterfly has no internet permission; the only one it asks for is vibration.
-- Learned words, recent emoji and settings stay on the phone.
+- Learned words, where your thumbs land, recent emoji and settings stay on the phone.
 - Swipe recording is off by default, and recordings leave the phone only if you export them.
 - Nothing typed in password or incognito fields is learned or recorded.
 - The language model runs offline and forgets your text when the keyboard closes.

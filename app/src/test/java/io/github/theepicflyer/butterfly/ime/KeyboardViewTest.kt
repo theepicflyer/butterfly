@@ -502,6 +502,62 @@ class KeyboardViewTest {
     }
 
     @Test
+    fun aSwipeCanStartOnDelete() {
+        // Unfolded with and without the row stagger, and folded: a thumb meaning L lands on
+        // delete below it and swipes "look".
+        for ((width, stagger) in listOf(2076 to true, 2076 to false, 1080 to true)) {
+            val rec = Recorder()
+            val kv = keyboard(width, rec)
+            kv.stagger = stagger
+            kv.rebuild()
+            kv.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
+            kv.layout(0, 0, width, kv.measuredHeight)
+            val touch = Touch(kv)
+            val c = { ch: Char -> kv.center(ch) }
+            val del = kv.keyFor(Codes.DELETE)!!
+            val l = kv.keyFor('l'.code)!!
+            val keyW = l.right - l.left
+            val x0 = (l.cx + keyW * 0.2f).coerceIn(del.left + 1f, del.right - 1f)
+            val y0 = del.top + (del.bottom - del.top) * 0.3f
+            touch.press(0, x0, y0, 1000)
+            touch.slide(0, c('l').first, c('l').second, 1010, 1080)
+            touch.slide(0, c('o').first, c('o').second, 1090, 1220)
+            touch.slide(0, c('k').first, c('k').second, 1230, 1330)
+            if (width == 2076 && stagger) {
+                val bmp = Bitmap.createBitmap(width, kv.measuredHeight, Bitmap.Config.ARGB_8888)
+                kv.draw(Canvas(bmp))
+                File(File("build/screenshots").apply { mkdirs() }, "keyboard-unfolded-swipe-from-delete.png").outputStream().use {
+                    bmp.compress(Bitmap.CompressFormat.PNG, 100, it)
+                }
+            }
+            touch.release(0, 1340)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
+            val what = "width $width, stagger $stagger"
+            assertEquals(what, emptyList<Int>(), rec.keys) // nothing deleted
+            assertEquals(what, emptyList<Int>(), rec.deleteSelects)
+            assertEquals(what, 1, rec.gestures.size)
+            val stroke = rec.gestures[0].single()
+            assertEquals(what, x0 / keyW, stroke.xs[0], 1e-3f) // from where it landed
+            val words = GestureDecoder(DecoderAccuracyTest.lex).decode(rec.gestures[0], rec.geometry!!, 3).map { it.entry.display }
+            assertEquals(what, "look", words.first())
+
+            // A slide to delete words that turns up into the letters is undone and becomes a swipe.
+            val density = kv.resources.displayMetrics.density
+            touch.press(0, del.cx, del.cy, 3000)
+            touch.slide(0, del.cx - 60 * density, del.cy, 3010, 3100)
+            assertEquals(what, listOf(1), rec.deleteSelects)
+            touch.slide(0, c('j').first, c('j').second, 3110, 3200)
+            touch.slide(0, c('u').first, c('u').second, 3210, 3300)
+            touch.release(0, 3310)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
+            assertEquals(what, 0, rec.deleteSelects.last()) // the selection is put back
+            assertEquals(what, 1, rec.deleteEnds)
+            assertEquals(what, emptyList<Int>(), rec.keys)
+            assertEquals(what, 2, rec.gestures.size)
+        }
+    }
+
+    @Test
     fun swipesCanBeFeltButTapsCannot() {
         val kv = keyboard(1080, Recorder())
         val felt = ArrayList<String>()

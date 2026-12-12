@@ -544,6 +544,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                 }
             }
         } else if (p.key.code == Codes.DELETE) {
+            if (swipeFromDelete(p, m, x, y, t)) return
             val dx = x - p.x0
             if (!p.deleteMode && session == null && dx < -SLIDE_START_DP * density) p.deleteMode = true
             if (p.deleteMode) {
@@ -557,6 +558,34 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         } else if (d > m.keyW * 1.2f) {
             p.cancelled = true
         }
+    }
+
+    /**
+     * A thumb that lands on delete and heads up into the letters was starting a word on the
+     * letter beside it (M, L): from then on it is a swipe that began where it landed. Not once
+     * delete has started repeating; a slide to delete words that was under way is undone.
+     */
+    private fun swipeFromDelete(p: Ptr, m: KeyboardModel, x: Float, y: Float, t: Long): Boolean {
+        if (!gesturesEnabled || !m.hasLetters || p.deleteFired || p.cancelled) return false
+        // Past the middle of the row above, on a letter.
+        if (y > p.key.top - m.keyH * 0.5f || m.keyAt(x, y)?.spec?.isLetter != true) return false
+        val letter = m.keys.filter { it.spec.isLetter && !it.spec.inBar }.minByOrNull { hypot(it.cx - p.x0, it.cy - p.y0) } ?: return false
+        if (p.deleteMode) {
+            if (p.deleteWords != 0) listener.onDeleteSelect(0)
+            listener.onDeleteSelectEnd()
+        }
+        val q = Ptr(p.id, letter, p.downTime, p.x0, p.y0)
+        for (i in p.xs.indices) q.add(p.xs[i], p.ys[i], p.ts[i])
+        q.slid = true
+        pointers[p.id] = q
+        handler.removeCallbacks(finalizeRunnable)
+        val s = session ?: Session().also { session = it }
+        s.strokes.add(q)
+        s.swiped = true
+        q.feel?.move(p.x0, p.y0, p.downTime, m, live = false)
+        q.feel?.move(x, y, t, m, live = true)
+        invalidate()
+        return true
     }
 
     private fun up(id: Int, x: Float, y: Float, t: Long) {

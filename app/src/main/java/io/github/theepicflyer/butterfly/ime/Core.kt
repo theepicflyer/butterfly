@@ -11,6 +11,7 @@ import io.github.theepicflyer.butterfly.decoder.Lexicon
 import io.github.theepicflyer.butterfly.decoder.NextWords
 import io.github.theepicflyer.butterfly.decoder.Respeller
 import io.github.theepicflyer.butterfly.decoder.TapCorrector
+import io.github.theepicflyer.butterfly.decoder.TouchOffsets
 import java.io.File
 import java.util.concurrent.Executors
 
@@ -100,6 +101,7 @@ object Core {
     private const val TAG = "Butterfly"
     private const val USER_FILE = "user_words.tsv"
     private const val PAIRS_FILE = "user_pairs.tsv"
+    private const val OFFSETS_FILE = "touch_offsets.tsv"
 
     /** Prior for a word the user taught the keyboard (about zipf 3.2, a fairly common word). */
     private const val NEW_WORD_PRIOR = 3.2f * Lexicon.LN10
@@ -109,6 +111,9 @@ object Core {
     val corrector = TapCorrector(lexicon)
     val nextWords = NextWords(lexicon)
     val respeller = Respeller(lexicon)
+
+    /** Where the user's thumbs land on the keys, learned from kept swipes (main thread only, once [ready]). */
+    val touchOffsets = TouchOffsets()
 
     @Volatile
     var ready = false
@@ -120,6 +125,7 @@ object Core {
     private val main = Handler(Looper.getMainLooper())
     private var userFile: File? = null
     private var pairsFile: File? = null
+    private var offsetsFile: File? = null
 
     /** Unknown typed words seen once; learned on the second use. Key: lowercase. */
     private val pending = HashMap<String, Pair<String, Int>>()
@@ -146,6 +152,8 @@ object Core {
         userFile = file
         val pairs = File(app.filesDir, PAIRS_FILE)
         pairsFile = pairs
+        val offsets = File(app.filesDir, OFFSETS_FILE)
+        offsetsFile = offsets
         blockOffensive = Prefs(app).blockOffensive
         io.execute {
             val t = System.currentTimeMillis()
@@ -155,6 +163,7 @@ object Core {
             applyBlocking()
             app.assets.open("bigrams_en.txt").reader().use { nextWords.loadBase(it) }
             readPairsFile(pairs)
+            readOffsetsFile(offsets)
             decoder.decode(emptyList(), DUMMY_GEOMETRY) // builds pruning tables
             Log.i(TAG, "dictionary: ${lexicon.size} words in ${System.currentTimeMillis() - t} ms")
             main.post {
@@ -277,10 +286,11 @@ object Core {
         return result
     }
 
-    /** Forgets everything learned (usage counts, new words, removed words). */
+    /** Forgets everything learned (usage counts, new words, removed words, where thumbs land). */
     fun forgetLearned(context: Context) {
         val file = userFile ?: File(context.applicationContext.filesDir, USER_FILE)
         val pairs = pairsFile ?: File(context.applicationContext.filesDir, PAIRS_FILE)
+        val offsets = offsetsFile ?: File(context.applicationContext.filesDir, OFFSETS_FILE)
         pending.clear()
         capVotes.clear()
         lowerVotes.clear()
@@ -298,16 +308,18 @@ object Core {
             }
             applyBlocking()
             nextWords.forgetLearned()
+            touchOffsets.clear() // its file is deleted below
         }
         dirty = false
         io.execute {
             file.delete()
             pairs.delete()
+            offsets.delete()
         }
     }
 
     fun saveIfDirty() {
-        if (dirty) save()
+        if (dirty || touchOffsets.dirty) save()
     }
 
     private fun save() {
@@ -333,9 +345,12 @@ object Core {
         val text = sb.toString()
         val pairsText = pairs.toString()
         val pairsTarget = pairsFile
+        val offsetsText = if (touchOffsets.dirty) touchOffsets.save() else null
+        val offsetsTarget = offsetsFile
         io.execute {
             write(file, text)
             if (pairsTarget != null) write(pairsTarget, pairsText)
+            if (offsetsText != null && offsetsTarget != null) write(offsetsTarget, offsetsText)
         }
     }
 
@@ -358,6 +373,15 @@ object Core {
             }
         } catch (e: Exception) {
             Log.w(TAG, "could not read learned pairs", e)
+        }
+    }
+
+    private fun readOffsetsFile(file: File) {
+        if (!file.exists()) return
+        try {
+            touchOffsets.restore(file.readText())
+        } catch (e: Exception) {
+            Log.w(TAG, "could not read touch offsets", e)
         }
     }
 

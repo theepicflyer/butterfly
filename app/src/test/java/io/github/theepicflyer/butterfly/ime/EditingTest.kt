@@ -22,6 +22,8 @@ import io.github.theepicflyer.butterfly.lm.TestModel
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.After
 import org.junit.Before
@@ -82,6 +84,7 @@ class EditingTest {
             shadowOf(Looper.getMainLooper()).idle()
             Thread.sleep(20)
         }
+        Core.touchOffsets.clear() // learned in earlier tests
         ime.onStartInputView(info, false)
     }
 
@@ -227,6 +230,16 @@ class EditingTest {
         tap("im")
         ime.onKey(Codes.SPACE)
         assertEquals("Hi I I'm ", text)
+    }
+
+    @Test
+    fun keptSwipesTeachWhereThumbsLand() {
+        swipe("hello")
+        ime.onKey(Codes.DELETE) // deleted: nothing is learned from it
+        swipe("world")
+        assertSame(geo, Core.touchOffsets.apply(geo))
+        swipe("again") // "world" stays
+        assertNotSame(geo, Core.touchOffsets.apply(geo))
     }
 
     @Test

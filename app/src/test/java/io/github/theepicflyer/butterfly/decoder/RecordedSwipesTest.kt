@@ -74,11 +74,55 @@ class RecordedSwipesTest {
         assertTrue("with the model top-1 %.1f%% < %.0f%%".format(100.0 * withLm / n, MIN_TOP1_LM * 100), withLm.toDouble() / n >= MIN_TOP1_LM)
     }
 
+    /**
+     * The swipes in the order they were made, each read with what [TouchOffsets] learned from the
+     * ones before it (from those whose word was in the top three, as one the person would keep or
+     * pick), as the keyboard does. With the language model when it is there.
+     */
+    @Test
+    fun learningWhereThumbsLand() {
+        val lex = DecoderAccuracyTest.lex
+        val files = Recordings.dir.listFiles { f -> f.name.endsWith(".jsonl") }.orEmpty().sortedBy { it.name }
+        assumeTrue(files.isNotEmpty())
+        val dec = GestureDecoder(lex)
+        val offsets = TouchOffsets()
+        val lm = TestModel.dir != null
+        var n = 0
+        var plain = 0
+        var learned = 0
+        for (f in files) {
+            for (split in listOf(false, true)) {
+                var fn = 0
+                var fp = 0
+                var fl = 0
+                for (s in Recordings.load(f, lex).samples.filter { it.split == split }) {
+                    val ctx = if (lm && s.before != null) TestModel.context(lex, s.before) else null
+                    val target = s.target.lowercase()
+                    val before = dec.decode(s.strokes, s.geo, 3, ctx).map { it.entry.display.lowercase() }
+                    val after = dec.decode(s.strokes, offsets.apply(s.geo), 3, ctx).map { it.entry.display.lowercase() }
+                    fn++
+                    if (before.firstOrNull() == target) fp++
+                    if (after.firstOrNull() == target) fl++
+                    if (target in after) offsets.learn(s.strokes, s.geo, s.target)
+                }
+                if (fn == 0) continue
+                println("%s %s: top1 %.1f%% -> %.1f%% learning where thumbs land, of %d".format(
+                    f.name, if (split) "split" else "folded", 100.0 * fp / fn, 100.0 * fl / fn, fn))
+                n += fn
+                plain += fp
+                learned += fl
+            }
+        }
+        println("all recordings (%s the model): top1 %.1f%% -> %.1f%% of %d".format(if (lm) "with" else "without", 100.0 * plain / n, 100.0 * learned / n, n))
+        assertTrue("learning gains %d of %d".format(learned - plain, n), learned - plain >= n * MIN_LEARNED_GAIN)
+    }
+
     companion object {
         /**
-         * Just below the combined score, 75.4% of 556. `collected-2026-12-04.jsonl` (137 swipes,
-         * 80 folded and 57 split, mostly two thumbs) scores 76.6%; `-2` (19 swipes) 94.7%;
-         * `collected-2026-12-11.jsonl` (408, 242 folded and 166 split, 0.15.0 with lm-2) 74.0%.
+         * Just below the combined score, 76.3% of 556 (75.4% before `endpointMargin` went from 0.75
+         * to 0.9). `collected-2026-12-04.jsonl` (137 swipes, 80 folded and 57 split, mostly two
+         * thumbs) scores 78.1%; `-2` (19 swipes) 94.7%; `collected-2026-12-11.jsonl` (408, 242
+         * folded and 166 split, 0.15.0 with lm-2) 74.8%.
          * Some labels in all three were moved by hand to the word actually swiped. In the first,
          * the screen counted words in the field, and unfolding mid-phrase lost one. In the second,
          * it counted only swipes, so words tapped with two thumbs ("the", "is", "of") were missed.
@@ -87,13 +131,21 @@ class RecordedSwipesTest {
          * runs): 21 were moved, with the original in `was`, and 8 that couldn't be placed have no
          * label (skipped).
          */
-        const val MIN_TOP1 = 0.75
+        const val MIN_TOP1 = 0.76
 
         /**
-         * With the language model (see [recordedSwipesWithContext]): just below 82.9% of 556
-         * with butterfly-lm-3 (44M, distilled from lm-2, 8-bit, through the app's runtime; lm-2
-         * scored 83.1%).
+         * With the language model (see [recordedSwipesWithContext]): just below 84.5% of 556
+         * with butterfly-lm-3 (44M, distilled from lm-2, 8-bit, through the app's runtime). With
+         * the 0.75 `endpointMargin` it scored 82.9%, and lm-2 83.1%.
          */
-        const val MIN_TOP1_LM = 0.82
+        const val MIN_TOP1_LM = 0.84
+
+        /**
+         * [learningWhereThumbsLand] gains at least this share of the swipes. With butterfly-lm-3:
+         * 84.5% -> 89.4% of 556, most of it on the split swipes of 2026-12-11 (77% -> 89%), made
+         * with the row stagger off and the right thumb landing where staggered keys would be.
+         * With the 0.75 `endpointMargin`: 82.9% -> 87.8%.
+         */
+        const val MIN_LEARNED_GAIN = 0.03
     }
 }
