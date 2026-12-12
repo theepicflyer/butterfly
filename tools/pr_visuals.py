@@ -177,7 +177,11 @@ def publish(args):
                 sha = git("hash-object", "-w", str(p))
                 git("update-index", "--add", "--cacheinfo", f"100644,{sha},{prefix}/{p.relative_to(src).as_posix()}", env=env)
             tree = git("write-tree", env=env)
-        commit = git("commit-tree", tree, "-m", f"Visuals for PR #{args.pr} ({args.dest})")
+        who = {}  # by hand without a git identity: the commit only serves files, any name will do
+        if not git("config", "user.email", check=False):
+            who = {k: v for n in ("AUTHOR", "COMMITTER") for k, v in
+                   ((f"GIT_{n}_NAME", "pr-visuals"), (f"GIT_{n}_EMAIL", "pr-visuals@users.noreply.github.com"))}
+        commit = git("commit-tree", tree, "-m", f"Visuals for PR #{args.pr} ({args.dest})", env=dict(os.environ, **who))
         pushed = subprocess.run(
             ["git", "push", "-q", f"--force-with-lease=refs/heads/{BRANCH}:{base}", "origin", f"{commit}:refs/heads/{BRANCH}"],
             capture_output=True, text=True)
