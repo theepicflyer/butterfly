@@ -14,7 +14,7 @@ Run by hand; their outputs are checked in under `app/src/main/assets/` (and `res
 - `build_icons.py`: downloads Material Symbols Rounded SVGs (weight 600; filled except backspace) from `fonts.gstatic.com` and writes `res/drawable/key_*.xml`. `key_enter`, `key_go`, `key_prev`, `key_done` are hand-drawn (Material has no solid versions) and the script leaves them alone.
 - `build_shift_icons.py`: draws the three shift icons as a round-joined stroke along the middle of the arrow, so the outlined one has the same line width on every edge and the filled ones (stroke plus fill) have the same silhouette. Longer arrowhead than Material's (`HEAD_FRAC` 0.64 vs about 0.58). Material's outlined shift had uneven lines and sharp inner corners that showed as white slivers. No network needed.
 
-- `pr_visuals.py`: the PR description's screenshots, run by CI's `visuals` job (`render`, `publish`, `body`; see the root CLAUDE.md and the docstring). Needs Pillow. Pixels count as changed past a difference of 2 in a channel; GIFs are 480 px wide, 128 colors, at most about 30 fps (browsers slow down GIF delays under 20 ms).
+- `pr_visuals.py`: pictures for a PR description, picked by hand (see the root CLAUDE.md and the docstring): `diff` two screenshot folders, `gif` a frame folder, `publish` a folder to the `pr-visuals` branch (prints the URLs; uses `gh auth token` to drop closed PRs' folders). Needs Pillow. Pixels count as changed past a difference of 2 in a channel; GIFs are 480 px wide, 128 colors, at most about 30 fps (browsers slow down GIF delays under 20 ms).
 
 - `make_promo.sh`: renders `PromoVideoTest`'s frames and encodes `docs/promo.mp4` (H.264, CRF 18) and `docs/promo.gif` (640 px, 25 fps, 128-color palette, about 5 MB) with ffmpeg.
 
