@@ -15,6 +15,9 @@ import kotlin.math.roundToInt
  *
  * A layout is told apart by its key centers relative to Q: split or not, row stagger, the
  * apostrophe key, one row. The number row moves every letter alike, so it shares a table.
+ *
+ * Split, a letter's second key on the other half ([KeyGeometry.altX]) is learned on its own:
+ * a left thumb's B lands where that thumb puts it, not where the right thumb types B.
  */
 class TouchOffsets {
     private class Acc {
@@ -37,6 +40,9 @@ class TouchOffsets {
 
     private class Table {
         val key = Array(26) { Acc() }
+
+        /** Second keys ([KeyGeometry.altX]), by letter. */
+        val alt = Array(26) { Acc() }
         val half = Array(2) { Acc() }
     }
 
@@ -53,15 +59,19 @@ class TouchOffsets {
         val split = isSplit(geo)
         val cx = FloatArray(26)
         val cy = FloatArray(26)
-        for (k in 0 until 26) {
-            val h = t.half[halfOf(geo, k, split)]
+        val ax = geo.altX.copyOf()
+        val ay = geo.altY.copyOf()
+        fun moved(a: Acc, h: Acc, x: Float, y: Float, k: Int, outX: FloatArray, outY: FloatArray) {
             val hx = h.sx / (h.n + PER_HALF)
             val hy = h.sy / (h.n + PER_HALF)
-            val a = t.key[k]
-            cx[k] = geo.cx[k] + ((a.sx + PER_KEY * hx) / (a.n + PER_KEY)).coerceIn(-MAX_SHIFT, MAX_SHIFT)
-            cy[k] = if (oneRow) geo.cy[k] else geo.cy[k] + ((a.sy + PER_KEY * hy) / (a.n + PER_KEY)).coerceIn(-MAX_SHIFT, MAX_SHIFT)
+            outX[k] = x + ((a.sx + PER_KEY * hx) / (a.n + PER_KEY)).coerceIn(-MAX_SHIFT, MAX_SHIFT)
+            outY[k] = if (oneRow) y else y + ((a.sy + PER_KEY * hy) / (a.n + PER_KEY)).coerceIn(-MAX_SHIFT, MAX_SHIFT)
         }
-        return KeyGeometry(cx, cy)
+        for (k in 0 until 26) {
+            moved(t.key[k], t.half[halfOf(geo, k, split)], geo.cx[k], geo.cy[k], k, cx, cy)
+            if (geo.hasAlt(k)) moved(t.alt[k], t.half[geo.altSide(k)], geo.altX[k], geo.altY[k], k, ax, ay)
+        }
+        return KeyGeometry(cx, cy, ax to ay)
     }
 
     /**
@@ -76,15 +86,33 @@ class TouchOffsets {
         val split = isSplit(geo)
         if (split) {
             val mid = mid(geo)
+            val byHalf = arrayOfNulls<Stroke>(2)
+            for (h in 0..1) byHalf[h] = strokes.filter { (it.xs[0] > mid) == (h == 1) }.singleOrNull()
+            // Which half typed each letter: its own, unless it has a second key on the other half
+            // and that half's stroke passes nearer to it there than its own half's stroke does.
+            val typedBy = letters.map { k ->
+                val own = halfOf(geo, k, true)
+                if (!geo.hasAlt(k)) return@map own
+                val other = 1 - own
+                val dOwn = byHalf[own]?.let { nearest(it, geo.cx[k], geo.cy[k]) } ?: Float.MAX_VALUE
+                val dAlt = byHalf[other]?.let { nearest(it, geo.altX[k], geo.altY[k]) } ?: Float.MAX_VALUE
+                if (dAlt < dOwn) other else own
+            }
             for (h in 0..1) {
-                val ls = letters.filter { (geo.cx[it] > mid) == (h == 1) }
-                val ss = strokes.filter { (it.xs[0] > mid) == (h == 1) }
-                if (ls.isEmpty() || ss.size != 1) continue
-                learnStroke(t, geo, ss[0], ls, h)
+                val s = byHalf[h] ?: continue
+                val ls = letters.indices.filter { typedBy[it] == h }
+                if (ls.isEmpty()) continue
+                learnStroke(t, geo, s, ls.map { letters[it] }, h)
             }
         } else if (strokes.size == 1) {
             learnStroke(t, geo, strokes[0], letters, 0)
         }
+    }
+
+    private fun nearest(s: Stroke, x: Float, y: Float): Float {
+        var best = Float.MAX_VALUE
+        for (i in 0 until s.size) best = minOf(best, hypot(s.xs[i] - x, s.ys[i] - y))
+        return best
     }
 
     private fun learnStroke(t: Table, geo: KeyGeometry, s: Stroke, letters: List<Int>, half: Int) {
@@ -92,12 +120,14 @@ class TouchOffsets {
         if (letters.size > 1) sample(t, geo, letters.last(), half, s.xs[s.size - 1], s.ys[s.size - 1])
     }
 
+    /** A letter typed by [half]: its own key, or its second key if that one is on [half]. */
     private fun sample(t: Table, geo: KeyGeometry, k: Int, half: Int, x: Float, y: Float) {
-        val dx = x - geo.cx[k]
-        val dy = if (geo.rowY != null) 0f else y - geo.cy[k]
+        val second = geo.hasAlt(k) && geo.altSide(k) == half
+        val dx = x - if (second) geo.altX[k] else geo.cx[k]
+        val dy = if (geo.rowY != null) 0f else y - if (second) geo.altY[k] else geo.cy[k]
         // Farther off than this, the letter was likely typed by the other thumb or not meant.
         if (hypot(dx, dy) > OUTLIER) return
-        t.key[k].add(dx, dy, KEY_CAP)
+        (if (second) t.alt[k] else t.key[k]).add(dx, dy, KEY_CAP)
         t.half[half].add(dx, dy, HALF_CAP)
         dirty = true
     }
@@ -108,7 +138,7 @@ class TouchOffsets {
         dirty = false
     }
 
-    /** One line per table and key: layout, then "h0", "h1" or the letter, then sx, sy, n. */
+    /** One line per table and key: layout, then "h0", "h1", the letter or ^ and the letter (second key), then sx, sy, n. */
     fun save(): String {
         dirty = false
         val sb = StringBuilder()
@@ -119,6 +149,7 @@ class TouchOffsets {
             }
             for (h in 0..1) line("h$h", t.half[h])
             for (k in 0 until 26) line(('a' + k).toString(), t.key[k])
+            for (k in 0 until 26) line("^" + ('a' + k), t.alt[k])
         }
         return sb.toString()
     }
@@ -136,6 +167,7 @@ class TouchOffsets {
                 p[1] == "h0" -> t.half[0]
                 p[1] == "h1" -> t.half[1]
                 p[1].length == 1 && p[1][0] in 'a'..'z' -> t.key[p[1][0] - 'a']
+                p[1].length == 2 && p[1][0] == '^' && p[1][1] in 'a'..'z' -> t.alt[p[1][1] - 'a']
                 else -> continue
             }
             a.sx = sx

@@ -21,6 +21,10 @@ import kotlin.math.sqrt
  *
  * With a single stroke the whole word is traced by one finger (ordinary swipe typing).
  *
+ * Split, the letters next to the gap have a second key on the other half ([KeyGeometry.altX]).
+ * Each stroke uses whichever of a letter's two keys its path comes nearer to ([Prep.kx]); a
+ * second key on the stroke's own half is not a crossing, but like one it must be on the path.
+ *
  * On the one-row layout ([KeyGeometry.rowY]) every letter is on one row, so strokes are
  * moved onto it first and only their left-right movement counts.
  *
@@ -84,6 +88,12 @@ class GestureDecoder(private val lex: Lexicon) {
 
         /** Cost per letter typed by a stroke that started on the other half. */
         var crossWeight = 1f
+
+        /** Cost per letter typed on its second key ([KeyGeometry.altX]). */
+        var seamWeight = 0.5f
+
+        /** A stroke uses a letter's second key if its path comes this much (keys) nearer to it than to the first. */
+        var altMargin = 0.5f
 
         /**
          * Letter assignments where a stroke reaches a letter this much (ms) after the stroke
@@ -153,6 +163,16 @@ class GestureDecoder(private val lex: Lexicon) {
 
         /** End keys of the stroke or any of its drift cuts. */
         var anyEndMask = endMask
+
+        /**
+         * Where this stroke would type each letter: its key, or its second key on the other half
+         * ([KeyGeometry.altX]) when the path comes nearer to that one ([altMask]). [kSide] is the
+         * half of the key used.
+         */
+        val kx = FloatArray(26)
+        val ky = FloatArray(26)
+        val kSide = IntArray(26)
+        var altMask = 0
     }
 
     /** A stroke cut at a rest ([prep]), the cost of the cut, and the dropped tail's start and direction. */
@@ -323,7 +343,14 @@ class GestureDecoder(private val lex: Lexicon) {
         val n = e.keys.size
         for (i in 0 until n) aSeq[i] = e.keys[i].toInt()
         if (!lengthPlausible(aSeq, n, geo, p)) return INF
-        return chunkCost(p, aSeq, 0, n, geo, track = false)
+        var alts = 0
+        for (i in 0 until n) if ((p.altMask and (1 shl aSeq[i])) != 0) alts++
+        val extra = params.seamWeight * alts
+        val saved = budget
+        budget -= extra
+        val c = chunkCost(p, aSeq, 0, n, geo, track = false)
+        budget = saved
+        return if (c >= INF) INF else c + extra
     }
 
     /** Debug aid: spatial cost, prior and timing penalty of specific words for these strokes. */
@@ -355,8 +382,8 @@ class GestureDecoder(private val lex: Lexicon) {
         for (i in 1 until n) {
             val k = s[i]
             if (k != prev) {
-                val dx = geo.cx[k] - geo.cx[prev]
-                val dy = geo.cy[k] - geo.cy[prev]
+                val dx = p.kx[k] - p.kx[prev]
+                val dy = p.ky[k] - p.ky[prev]
                 len += sqrt(dx * dx + dy * dy)
                 prev = k
             }
@@ -407,32 +434,32 @@ class GestureDecoder(private val lex: Lexicon) {
         aBest = limit
         memoN = 0
         if (withTiming) lastLetterTimes = FloatArray(aN)
-        search(0, Float.NEGATIVE_INFINITY, 0)
+        search(0, Float.NEGATIVE_INFINITY, 0f)
         return if (aBest >= limit) INF else aBest
     }
 
     /**
      * Depth-first over letters: tries each stroke that could type letter [k]. [tau] is a lower
-     * bound on when the previous letters were typed; [cross] counts crossed letters so far.
-     * Strokes on the letter's own half come first, so the uncrossed assignment is always tried.
+     * bound on when the previous letters were typed; [extra] is the cost of the letters so far
+     * typed across the middle or on second keys. Strokes on the letter's own half come first, so
+     * the uncrossed assignment is always tried.
      */
-    private fun search(k: Int, tau: Float, cross: Int) {
+    private fun search(k: Int, tau: Float, extra: Float) {
         if (aLeaves >= MAX_ASSIGN) return
         if (k == aN) {
-            evaluate(cross)
+            evaluate(extra)
             return
         }
         val key = aKeys[k]
-        val side = KeyGeometry.SIDE[key]
         val bit = 1 shl key
         val slack = params.orderSlackMs
         for (pass in 0..1) {
             for (s in 0 until aM) {
                 val p = aPreps[s]
-                val crossed = p.home != side
+                val crossed = p.home != p.kSide[key]
                 if (crossed != (pass == 1)) continue
                 val near = (p.nearMask and bit) != 0
-                if (crossed && !near) continue
+                if ((crossed || (p.altMask and bit) != 0) && !near) continue
                 val lb: Float
                 if (sCount[s] == 0) {
                     if ((p.startMask and bit) == 0) continue
@@ -460,7 +487,8 @@ class GestureDecoder(private val lex: Lexicon) {
                 sCount[s] = c0 + 1
                 sLastKey[s] = key
                 sLb[s] = lb
-                search(k + 1, max(tau, lb), if (crossed) cross + 1 else cross)
+                val add = (if (crossed) params.crossWeight else 0f) + (if ((p.altMask and bit) != 0) params.seamWeight else 0f)
+                search(k + 1, max(tau, lb), extra + add)
                 sCount[s] = c0
                 sLastKey[s] = k0
                 sLb[s] = l0
@@ -468,14 +496,14 @@ class GestureDecoder(private val lex: Lexicon) {
         }
     }
 
-    private fun evaluate(cross: Int) {
+    private fun evaluate(extra: Float) {
         for (s in 0 until aM) {
             if (sCount[s] == 0) return
             if ((aPreps[s].anyEndMask and (1 shl sLastKey[s])) == 0) return
         }
         aLeaves++
         val geo = aGeo!!
-        var cost = params.crossWeight * cross
+        var cost = extra
         for (s in 0 until aM) {
             if (cost >= aBest) return
             var mask = 0
@@ -542,8 +570,9 @@ class GestureDecoder(private val lex: Lexicon) {
     private fun driftsToNext(d: Drift, last: Int, geo: KeyGeometry): Boolean {
         if (last + 1 >= aN) return false
         val key = aKeys[last + 1]
-        val kx = geo.cx[key] - d.x
-        val ky = geo.cy[key] - d.y
+        val next = aPreps[aStroke[last + 1]]
+        val kx = next.kx[key] - d.x
+        val ky = next.ky[key] - d.y
         val dot = kx * d.dx + ky * d.dy
         val norms = sqrt((kx * kx + ky * ky) * (d.dx * d.dx + d.dy * d.dy))
         return norms > 1e-6f && dot >= DRIFT_COS * norms
@@ -586,14 +615,16 @@ class GestureDecoder(private val lex: Lexicon) {
 
     /** Fills a multi-stroke prep's half and the keys its path passes. */
     private fun prepareNear(p: Prep, geo: KeyGeometry) {
-        p.home = KeyGeometry.SIDE[geo.nearestKey(p.x[0], p.y[0])]
+        p.home = geo.sideAt(p.x[0], p.y[0])
         p.nearFirst.fill(Float.POSITIVE_INFINITY)
         p.nearLast.fill(Float.NEGATIVE_INFINITY)
         val r = params.crossRadius
         var mask = 0
         for (i in 0 until p.n) {
             for (key in 0 until 26) {
-                if (geo.dist(key, p.x[i], p.y[i]) > r) continue
+                val dx = p.kx[key] - p.x[i]
+                val dy = p.ky[key] - p.y[i]
+                if (dx * dx + dy * dy > r * r) continue
                 mask = mask or (1 shl key)
                 p.nearFirst[key] = min(p.nearFirst[key], p.t[i])
                 p.nearLast[key] = max(p.nearLast[key], p.t[i])
@@ -621,8 +652,8 @@ class GestureDecoder(private val lex: Lexicon) {
         for (i in from until to) {
             val key = s[i]
             if (key != prev) {
-                vx[nv] = geo.cx[key]
-                vy[nv] = geo.cy[key]
+                vx[nv] = p.kx[key]
+                vy[nv] = p.ky[key]
                 nv++
                 prev = key
             }
@@ -850,7 +881,35 @@ class GestureDecoder(private val lex: Lexicon) {
             (raw.endTime - t0).toFloat(),
             s, cum, t0,
             if (isTap) FloatArray(0) else findCorners(x, y, n, length),
-        )
+        ).also { chooseKeys(it, geo) }
+    }
+
+    /** Fills [Prep.kx]: for a letter with two keys, the one the path comes nearer to ([Params.altMargin]). */
+    private fun chooseKeys(p: Prep, geo: KeyGeometry) {
+        for (k in 0 until 26) {
+            p.kx[k] = geo.cx[k]
+            p.ky[k] = geo.cy[k]
+            p.kSide[k] = KeyGeometry.SIDE[k]
+            if (!geo.hasAlt(k)) continue
+            var own = Float.MAX_VALUE
+            var alt = Float.MAX_VALUE
+            for (i in 0 until p.n) {
+                val dx = geo.cx[k] - p.x[i]
+                val dy = geo.cy[k] - p.y[i]
+                own = min(own, dx * dx + dy * dy)
+                val ax = geo.altX[k] - p.x[i]
+                val ay = geo.altY[k] - p.y[i]
+                alt = min(alt, ax * ax + ay * ay)
+            }
+            // A finger crossing the gap passes over the second key on its way to the first: only
+            // a path that keeps clearly nearer to the second key types there.
+            if (sqrt(alt) + params.altMargin < sqrt(own)) {
+                p.kx[k] = geo.altX[k]
+                p.ky[k] = geo.altY[k]
+                p.kSide[k] = geo.altSide(k)
+                p.altMask = p.altMask or (1 shl k)
+            }
+        }
     }
 
     /** Points where the path turns by more than ~100 degrees, measured over half a key each way. */
