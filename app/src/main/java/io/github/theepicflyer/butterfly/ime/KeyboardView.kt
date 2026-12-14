@@ -504,7 +504,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                 down(e.getPointerId(i), e.getX(i), e.getY(i), e.eventTime)
             }
             MotionEvent.ACTION_MOVE -> {
-                for (h in 0 until 0) { // CONTROL: drop history
+                for (h in 0 until e.historySize) {
                     for (i in 0 until e.pointerCount) {
                         move(e.getPointerId(i), e.getHistoricalX(i, h), e.getHistoricalY(i, h), e.getHistoricalEventTime(h))
                     }
