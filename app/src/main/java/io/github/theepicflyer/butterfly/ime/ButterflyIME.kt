@@ -108,6 +108,15 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
     /** The last edit was the space bar moving the cursor: the selection changes that follow are the user's. */
     private var cursorMoving = false
 
+    /** The last edit was a delete: a word it left the cursor at the end of offers its suggestions again. */
+    private var afterDelete = false
+
+    /**
+     * What recently swiped words could also have been, by the word as it went into the text, oldest
+     * first: the strip offers them again when the user is back on one. Kept while the field is open.
+     */
+    private val swipedAlternatives = LinkedHashMap<String, List<String>>()
+
     /** Key of the slot whose scores the strip is waiting for ([waitForLm]), if any. */
     private var lmWaiting: String? = null
 
@@ -295,7 +304,9 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         readField(info)
         applyTheme()
         resetWord()
+        if (!restarting) swipedAlternatives.clear()
         cursorWord = null
+        afterDelete = false
         cursorWordShown = null
         phantomSpace = false
         undoAutocorrect = null
@@ -320,6 +331,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         currentInputConnection?.finishComposingText()
         if (fromGesture) settleTouch(composing.toString())
         resetWord()
+        swipedAlternatives.clear()
         cursorWord = null
         stopLmWait()
         lmGaveUp = null
@@ -404,8 +416,12 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         // on a word, the strip offers other spellings for it, as Gboard does.
         val userMove = !ours || cursorMoving
         if (userMove) {
+            afterDelete = false
             val ic = currentInputConnection
             cursorWord = if (composing.isEmpty() && newSelStart == newSelEnd && ic != null) wordAtCursor(ic) else null
+        } else if (afterDelete) {
+            // The delete has reached the editor: some answer reads with the old text until then.
+            cursorWord = if (composing.isEmpty() && newSelStart == newSelEnd) wordEndingAtCursor() else null
         }
         if (composing.isEmpty()) {
             updateAutoCaps()
@@ -692,6 +708,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
                 val spaced = autoSpaced && ic.getTextBeforeCursor(1, 0)?.toString() == " "
                 if (spaced) ic.deleteSurroundingText(1, 0)
                 ic.endBatchEdit()
+                composing.setLength(0) // deleted: its alternatives aren't kept
                 resetWord()
                 // The space comes back if another word follows, but not before punctuation.
                 phantomSpace = spaced
@@ -733,9 +750,17 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
                 }
             }
         }
+        // Back at the end of the word before (a swiped word deleted whole, say): offer its
+        // suggestions again, so a mistake noticed one word late is still a tap to fix.
+        afterDelete = composing.isEmpty()
+        if (afterDelete) cursorWord = wordEndingAtCursor()
         updateSuggestions()
         if (composing.isEmpty()) updateAutoCaps()
     }
+
+    /** The word the cursor is right at the end of, or null. */
+    private fun wordEndingAtCursor(): CursorWord? =
+        currentInputConnection?.let(::wordAtCursor)?.takeIf { it.after == 0 }
 
     private fun onSpace(ic: InputConnection) {
         val now = SystemClock.uptimeMillis()
@@ -930,10 +955,11 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         if (lmWaiting != null) return // the strip still shows words for before the last change
         val ic = currentInputConnection ?: return
         val atCursor = cursorWord
+        val deletedBack = afterDelete
         markEdit()
         undoAutocorrect = null
         if (atCursor != null && composing.isEmpty()) {
-            replaceCursorWord(ic, atCursor, word)
+            replaceCursorWord(ic, atCursor, word, deletedBack)
         } else if (composing.isEmpty() || swipePicked) {
             pickNextWord(ic, word)
         } else if (fromGesture) {
@@ -947,6 +973,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
             updateSuggestions()
         } else {
             val capitalVote = userCapitalized && midSentence(ic)
+            if (resumed == composing.toString()) keepAlternatives(from = composing.toString(), to = word)
             ic.commitText(word, 1)
             if (recording) SwipeLog.typed(word)
             if (learnAllowed && prefs.learn) {
@@ -985,9 +1012,10 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
     /**
      * A suggestion for the word at the cursor ([cursorWord]) was picked: it replaces the whole
      * word, wherever the cursor is in it, and the cursor goes to its end. Nothing else changes:
-     * no space is added, the text around it stays as it was.
+     * no space is added, the text around it stays as it was. But after backspacing onto the word
+     * at the end of the text ([deletedBack]), the next word typed is owed a space, as after any pick.
      */
-    private fun replaceCursorWord(ic: InputConnection, at: CursorWord, word: String) {
+    private fun replaceCursorWord(ic: InputConnection, at: CursorWord, word: String, deletedBack: Boolean) {
         // The text may have changed since the strip was filled.
         if (wordAtCursor(ic) != at) {
             updateSuggestions()
@@ -1001,8 +1029,9 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
             if (recording) SwipeLog.typed(word)
             if (learnAllowed && prefs.learn) Core.learn(word, typed = false, userCapitalized = false)
             cursorWordShown = null // the word was learned
+            keepAlternatives(from = at.word, to = word)
         }
-        phantomSpace = false
+        phantomSpace = deletedBack && ic.getTextAfterCursor(1, 0).isNullOrEmpty()
         if (shift == SHIFT_ON) shift = SHIFT_OFF
         updateAutoCaps()
         updateSuggestions()
@@ -1012,6 +1041,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         if (!Core.ready) return
         Core.block(word)
         Toast.makeText(this, "Won't suggest “$word” again", Toast.LENGTH_SHORT).show()
+        swipedAlternatives.replaceAll { _, list -> list - word }
         cursorWordShown = null
         if (fromGesture) candidates = candidates.filter { it != word }
         updateSuggestions()
@@ -1032,12 +1062,16 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
                         ic.setComposingText(composing, 1)
                     }
                 }
+                swipedAlternatives.replaceAll { _, list -> list.map { if (it == word) plain else it }.distinct() }
                 "“$word” is “$plain” again"
             }
             Core.Forgot.WORD -> "Forgot “$word”"
             Core.Forgot.SUGGESTION -> "Won't suggest “$word” again"
         }
-        if (forgot != Core.Forgot.CAPITAL && fromGesture) candidates = candidates.filter { it != word }
+        if (forgot != Core.Forgot.CAPITAL) {
+            if (fromGesture) candidates = candidates.filter { it != word }
+            swipedAlternatives.replaceAll { _, list -> list - word }
+        }
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
         cursorWordShown = null
         updateSuggestions()
@@ -1078,8 +1112,15 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
             lmResult(afterComposing = true) // have the next word's scores ready
             return
         }
-        if (waitForLm(afterComposing = false)) return
         val typed = composing.toString()
+        // Back on a swiped word, nothing changed: what else the swipe could have been.
+        val swiped = if (typed == resumed) alternativesTo(typed) else emptyList()
+        if (swiped.isNotEmpty()) {
+            stopLmWait()
+            st.setSuggestions(swiped, boldBest = false)
+            return
+        }
+        if (waitForLm(afterComposing = false)) return
         val context = lmResult(afterComposing = false)?.priors
         val out = LinkedHashSet<String>()
         val correction = autocorrection(typed, context)
@@ -1132,6 +1173,8 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
      * cursor letter by letter through it.
      */
     private fun cursorWordSuggestions(word: String): List<String> {
+        // A swiped word offers what else the swipe could have been, as it did right after it.
+        alternativesTo(word).takeIf { it.isNotEmpty() }?.let { return it }
         cursorWordShown?.let { (w, list) -> if (w == word) return list }
         val out = LinkedHashSet<String>()
         Core.lexicon.find(word)?.takeIf { !it.blocked }?.let { e ->
@@ -1147,6 +1190,20 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         return list
     }
 
+    /** What else the swipe that gave [word] could have been; empty if it wasn't swiped lately. */
+    private fun alternativesTo(word: String): List<String> = swipedAlternatives[word]?.filter { it != word }.orEmpty()
+
+    private fun rememberAlternatives(word: String, list: List<String>) {
+        swipedAlternatives.remove(word) // to the newest end
+        swipedAlternatives[word] = list
+        if (swipedAlternatives.size > SWIPED_KEPT) swipedAlternatives.remove(swipedAlternatives.keys.first())
+    }
+
+    /** [from] was swapped for [to]: [to] offers the same alternatives, [from] among them. */
+    private fun keepAlternatives(from: String, to: String) {
+        swipedAlternatives[from]?.let { rememberAlternatives(to, (listOf(from) + it).distinct()) }
+    }
+
     /**
      * The word the cursor is in, at the start of, or at the end of, with how many of its
      * characters are before and after the cursor; null when the cursor isn't on a word, or in a
@@ -1154,7 +1211,8 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
      * here: changing a part of it would break it.
      */
     private fun wordAtCursor(ic: InputConnection): CursorWord? {
-        if (!suggestionsAllowed || !autocorrectAllowed || collecting || !Core.ready) return null
+        // Fields without corrections (addresses, say) still show a swipe's alternatives.
+        if (!suggestionsAllowed || (!autocorrectAllowed && swipedAlternatives.isEmpty()) || collecting || !Core.ready) return null
         if (!ic.getSelectedText(0).isNullOrEmpty()) return null
         val before = ic.getTextBeforeCursor(RESUME_MAX + 1, 0) ?: return null
         val after = ic.getTextAfterCursor(RESUME_MAX + 1, 0) ?: return null
@@ -1176,6 +1234,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         if (start >= end || cursor < start || cursor > end) return null
         val word = s.substring(start, end)
         if (Lexicon.lettersOf(word) == null) return null
+        if (!autocorrectAllowed && word !in swipedAlternatives) return null
         return CursorWord(word, cursor - start, end - cursor)
     }
 
@@ -1395,6 +1454,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
     }
 
     private fun resetWord() {
+        if (fromGesture && composing.isNotEmpty()) rememberAlternatives(composing.toString(), candidates)
         composing.setLength(0)
         tapX.clear()
         tapY.clear()
@@ -1414,6 +1474,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         lastEditTime = SystemClock.uptimeMillis()
         cursorWord = null
         cursorMoving = false
+        afterDelete = false
     }
 
     private fun updateAutoCaps() {
@@ -1461,6 +1522,9 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         private const val CASE_NONE = 0
         private const val CASE_FIRST = 1
         private const val CASE_ALL = 2
+
+        /** How many swiped words keep their alternatives. */
+        private const val SWIPED_KEPT = 32
 
         /** Longest word picked back up from the text. */
         private const val RESUME_MAX = 48

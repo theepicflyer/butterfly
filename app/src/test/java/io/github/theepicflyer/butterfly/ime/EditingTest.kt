@@ -748,6 +748,93 @@ class EditingTest {
         assertEquals("we use Kubernetez ", text)
     }
 
+    /** The alternatives the bar shows right after swiping [word]: at least one. */
+    private fun swipeAlternatives(word: String): List<String> {
+        swipe(word)
+        return shown().also { assertTrue("no alternatives for $word", it.isNotEmpty()) }
+    }
+
+    @Test
+    fun backspaceOntoASwipedWordShowsItsAlternativesAgain() {
+        val alternatives = swipeAlternatives("hello")
+        val word = text
+        ime.onKey(Codes.SPACE)
+        ime.onKey(Codes.DELETE)
+        assertEquals(word, text)
+        assertEquals(alternatives, shown())
+        ime.onSuggestionPicked(alternatives[0])
+        assertEquals(alternatives[0], text)
+        // The next word is spaced, and the swap can be taken back from there too.
+        tap("go")
+        assertEquals("${alternatives[0]} go", text)
+        repeat(3) { ime.onKey(Codes.DELETE) }
+        assertEquals(alternatives[0], text)
+        assertTrue(shown().toString(), word in shown())
+    }
+
+    @Test
+    fun deletingTheNextSwipedWordShowsThePreviousWordsAlternatives() {
+        val alternatives = swipeAlternatives("hello")
+        val word = text
+        swipe("world")
+        ime.onKey(Codes.DELETE)
+        assertEquals(word, text)
+        assertEquals(alternatives, shown())
+        ime.onSuggestionPicked(alternatives[0])
+        swipe("world")
+        assertTrue(text, text.startsWith("${alternatives[0]} "))
+        assertEquals(2, text.split(' ').size)
+    }
+
+    @Test
+    fun alternativesComeBackAcrossPunctuation() {
+        val alternatives = swipeAlternatives("hello")
+        val word = text
+        key(',')
+        swipe("world")
+        ime.onKey(Codes.DELETE) // the whole word
+        ime.onKey(Codes.DELETE) // the comma
+        assertEquals(word, text)
+        assertEquals(alternatives, shown())
+    }
+
+    @Test
+    fun alternativesComeBackSeveralWordsLater() {
+        val alternatives = swipeAlternatives("hello")
+        val word = text
+        swipe("quick")
+        swipe("world")
+        val all = text
+        // A tap in the first word, without deleting what follows.
+        tapTextAt(2)
+        assertEquals(alternatives, shown())
+        ime.onSuggestionPicked(alternatives[0])
+        assertEquals(all.replaceFirst(word, alternatives[0]), text)
+        // And by backspacing all the way to it.
+        edit.setSelection(text.length)
+        ime.onStartInputView(ime.info!!, true)
+        var presses = 0
+        while (text != alternatives[0] && presses++ < 40) ime.onKey(Codes.DELETE)
+        assertEquals(alternatives[0], text)
+        assertTrue(shown().toString(), word in shown())
+    }
+
+    @Test
+    fun alternativesComeBackInAnEditorThatAppliesDeletesLate() {
+        val lagging = LaggingConnection(edit, ime.ic!!)
+        ime.ic = lagging
+        val alternatives = swipeAlternatives("hello")
+        val word = text
+        ime.onKey(Codes.SPACE)
+        lagging.lag()
+        ime.onKey(Codes.DELETE)
+        lagging.catchUp(ime)
+        assertEquals(word, text)
+        assertEquals(alternatives, shown())
+        ime.onSuggestionPicked(alternatives[0])
+        assertEquals(alternatives[0], text)
+    }
+
     /** Puts the cursor at [at] as a tap in the text does, well after the keyboard's last edit. */
     private fun tapTextAt(at: Int) {
         shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500))
@@ -887,6 +974,84 @@ class EditingTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals("especially with many subagents", text)
         shot(30)
+    }
+
+    /**
+     * Frames of swiping two words, backspacing the second, and swapping the first for one of its
+     * alternatives (folded width), for the PR description. Written to `backspace-word/`.
+     */
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) // real drawing, as in KeyboardViewTest
+    fun backspaceWordFrames() {
+        width = 1080
+        relayout()
+        geo = keyboard.geometry!!
+        val strip = child<SuggestionStrip>()
+        val out = File("build/screenshots/backspace-word").apply { deleteRecursively(); mkdirs() }
+        File(out, "fps.txt").writeText("30")
+        val sh = strip.height.toFloat()
+        val w = strip.width
+        val textPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF202124.toInt()
+            textSize = sh * 0.42f
+        }
+        val labelPaint = android.graphics.Paint(textPaint).apply {
+            color = 0xFF5F6368.toInt()
+            textSize = sh * 0.32f
+        }
+        val caret = android.graphics.Paint().apply {
+            color = 0xFF1A73E8.toInt()
+            strokeWidth = sh * 0.04f
+        }
+        val thumb = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0x66000000 }
+        var frame = 0
+        var finger: Pair<Float, Float>? = null
+        var label = ""
+        fun shot(times: Int) {
+            shadowOf(Looper.getMainLooper()).idle()
+            repeat(times) {
+                val bmp = android.graphics.Bitmap.createBitmap(w, (sh * 3).toInt(), android.graphics.Bitmap.Config.ARGB_8888)
+                val c = android.graphics.Canvas(bmp)
+                c.drawColor(0xFFFFFFFF.toInt())
+                val x0 = sh * 0.4f
+                val base = sh * 1.1f
+                c.drawText(label, x0, sh * 0.45f, labelPaint)
+                c.drawText(text, x0, base, textPaint)
+                val cx = x0 + textPaint.measureText(text, 0, edit.selectionStart)
+                c.drawLine(cx, base - textPaint.textSize, cx, base + textPaint.textSize * 0.25f, caret)
+                c.save()
+                c.translate(0f, sh * 2)
+                strip.draw(c)
+                c.restore()
+                finger?.let { (fx, fy) -> c.drawCircle(fx, fy + sh * 2, sh * 0.42f, thumb) }
+                File(out, "%03d.png".format(frame++)).outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                bmp.recycle()
+            }
+        }
+        fun touch(action: Int, x: Float, y: Float) {
+            val e = android.view.MotionEvent.obtain(1000, 1000, action, x, y, 0)
+            strip.dispatchTouchEvent(e)
+            e.recycle()
+            finger = if (action == android.view.MotionEvent.ACTION_UP) null else x to y
+        }
+
+        label = "swipe"
+        val alternatives = swipeAlternatives("hello")
+        shot(30)
+        label = "swipe the next word"
+        swipe("world")
+        shot(30)
+        label = "backspace"
+        ime.onKey(Codes.DELETE)
+        assertEquals(alternatives, shown())
+        shot(45)
+        label = "tap an alternative"
+        val x = strip.shownSlots().first { it.first == alternatives[0] }.let { (it.second + it.third) / 2 }
+        touch(android.view.MotionEvent.ACTION_DOWN, x, sh / 2)
+        shot(8)
+        touch(android.view.MotionEvent.ACTION_UP, x, sh / 2)
+        assertEquals(alternatives[0], text)
+        shot(45)
     }
 
     @Test
