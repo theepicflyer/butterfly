@@ -55,6 +55,9 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
     private var autocorrectAllowed = true
     private var learnAllowed = true
 
+    /** A web or email address: punctuation joins words here, so it gets no spaces of its own. */
+    private var addressField = false
+
     /** The field is the collection screen's: swipes go to [CollectLog], nothing is learned. */
     private var collecting = false
     private var multiLine = false
@@ -356,6 +359,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         val urlOrEmail = variation == InputType.TYPE_TEXT_VARIATION_URI ||
             variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
             variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
+        addressField = text && urlOrEmail
         gesturesAllowed = text && !password
         suggestionsAllowed = text && !password
         autocorrectAllowed = text && !password && !noSuggest && !urlOrEmail
@@ -593,8 +597,8 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         ic.beginBatchEdit()
         if (composing.isNotEmpty()) commitWord(ic, autocorrect = false)
         phantomSpace = false
-        val before = ic.getTextBeforeCursor(1, 0)
-        val spaced = !before.isNullOrEmpty() && needsSpaceAfter(before[before.length - 1])
+        val before = ic.getTextBeforeCursor(2, 0)
+        val spaced = !before.isNullOrEmpty() && needsSpaceAfter(before)
         if (spaced) ic.commitText(" ", 1)
         updateAutoCaps()
         val mode = caseMode()
@@ -771,13 +775,15 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
             val committed = commitWord(ic, autocorrect = true)
             ic.commitText(" ", 1)
             if (wasTyped && committed != typed) undoAutocorrect = typed to committed
-            lastSpaceTime = 0
+            lastSpaceTime = now
         } else if (phantomSpace) {
             ic.commitText(" ", 1)
-            lastSpaceTime = 0
+            lastSpaceTime = now
         } else {
             val before = ic.getTextBeforeCursor(2, 0)
-            if (prefs.doubleSpacePeriod && now - lastSpaceTime < 600 && before != null && before.length == 2 && before[1] == ' ' &&
+            // Not in passwords, numbers and addresses, where two spaces are two spaces.
+            val sentences = suggestionsAllowed && !addressField
+            if (prefs.doubleSpacePeriod && sentences && now - lastSpaceTime < 600 && before != null && before.length == 2 && before[1] == ' ' &&
                 before[0].isLetterOrDigit()
             ) {
                 ic.deleteSurroundingText(1, 0)
@@ -819,7 +825,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         val punctuation = ch in ".,!?;:)"
         // A swiped or picked word is still owed its space before a digit or symbol ("hello 5"),
         // but not before punctuation that ends the word ("hello!").
-        val owed = (if (composing.isNotEmpty()) fromGesture else phantomSpace) && !attachesToWord(code)
+        val owed = (if (composing.isNotEmpty()) fromGesture else phantomSpace) && !attachesToWord(ic, code)
         if (composing.isNotEmpty()) commitWord(ic, autocorrect = punctuation)
         phantomSpace = false
         if (owed) ic.commitText(" ", 1)
@@ -830,8 +836,18 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         updateSuggestions()
     }
 
-    /** Characters typed straight after a word, with no space: closing punctuation and joiners. */
-    private fun attachesToWord(code: Int) = Character.charCount(code) == 1 && code.toChar() in ATTACHED
+    /**
+     * Characters typed straight after a word, with no space: closing punctuation and joiners, a
+     * quote that closes one opened earlier in the line, and in addresses every symbol ("name@").
+     */
+    private fun attachesToWord(ic: InputConnection, code: Int): Boolean = when {
+        code == '"'.code -> {
+            val line = ic.getTextBeforeCursor(LM_CHARS, 0)?.toString()?.substringAfterLast('\n') ?: ""
+            line.count { it == '"' } % 2 == 1
+        }
+        addressField && !Character.isLetterOrDigit(code) -> true
+        else -> Character.charCount(code) == 1 && code.toChar() in ATTACHED
+    }
 
     /** A character chosen from a long-press popup. */
     override fun onText(text: String) {
@@ -1356,7 +1372,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         if (letters.length < 2 || tapX.size != letters.length) return null
         val geo = tapGeometry ?: return null
         if (geo !== keyboard?.geometry) return null
-        val known = Core.lexicon.find(typed)?.takeIf { !it.blocked }
+        val known = Core.realWord(typed)
         // On one row a tap easily lands on the next letter, which can spell another real word,
         // so a known word is replaced too, but only by a clearly better one.
         val oneRow = geo.rowY != null
@@ -1496,7 +1512,17 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         else -> CASE_NONE
     }
 
-    private fun needsSpaceAfter(c: Char): Boolean = !c.isWhitespace() && c !in "([{\"'“‘/@#-_—"
+    /** Whether a swiped word gets a space before it after [before], the last two characters there. */
+    private fun needsSpaceAfter(before: CharSequence): Boolean {
+        val c = before[before.length - 1]
+        return when {
+            c.isWhitespace() -> false
+            addressField -> c.isLetterOrDigit() // "name.", "name@": the next word joins on
+            // A straight quote right after a word closes it; after a space it opens the next.
+            c == '"' || c == '\'' -> before.length > 1 && !before[0].isWhitespace() && before[0] !in OPENING
+            else -> c !in OPENING
+        }
+    }
 
     private fun applyCase(word: String, mode: Int): String = when (mode) {
         CASE_ALL -> word.uppercase()
@@ -1548,7 +1574,10 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         private const val LM_WAIT_MS = 300L
 
         /** Typed right after a word without the space it would otherwise get. */
-        private const val ATTACHED = ".,!?;:)]}>%'\"’”…-–—_/\\"
+        private const val ATTACHED = ".,!?;:)]}>%'’”…-–—_/\\"
+
+        /** A swiped word goes straight after these, with no space. */
+        private const val OPENING = "([{“‘/@#-_—"
 
         /**
          * On one row, how much better (log-probability) a correction must score than the tapped

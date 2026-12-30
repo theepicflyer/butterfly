@@ -1054,12 +1054,147 @@ class EditingTest {
         shot(45)
     }
 
+    private fun passTime(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(ms))
+
     @Test
     fun doubleSpaceMakesAPeriod() {
+        passTime(3_600_000) // a phone that has been on for a while, not a clock near zero
         tap("hi")
         ime.onKey(Codes.SPACE)
+        passTime(150)
         ime.onKey(Codes.SPACE)
         assertEquals("Hi. ", text)
+        swipe("there")
+        ime.onKey(Codes.SPACE)
+        passTime(150)
+        ime.onKey(Codes.SPACE)
+        assertEquals("Hi. There. ", text)
+        tap("ok")
+        ime.onKey(Codes.SPACE)
+        passTime(2000)
+        ime.onKey(Codes.SPACE)
+        assertEquals("two slow spaces stay two spaces", "Hi. There. Ok  ", text)
+    }
+
+    /** Starts over in an empty field of [type], whose editor knows its type too. */
+    private fun openField(type: Int) {
+        edit.inputType = type
+        val info = EditorInfo()
+        ime.ic = edit.onCreateInputConnection(info)
+        info.inputType = type
+        ime.info = info
+        setField("")
+    }
+
+    @Test
+    fun twoSpacesStayTwoSpacesInPasswordsAndAddresses() {
+        for (variation in listOf(
+            InputType.TYPE_TEXT_VARIATION_PASSWORD, InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
+            InputType.TYPE_TEXT_VARIATION_URI, InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
+        )) {
+            openField(InputType.TYPE_CLASS_TEXT or variation)
+            passTime(3_600_000)
+            tap("ab")
+            ime.onKey(Codes.SPACE)
+            passTime(150)
+            ime.onKey(Codes.SPACE)
+            tap("c")
+            assertEquals("variation $variation", "ab  c", text)
+        }
+    }
+
+    @Test
+    fun swipedAddressesHaveNoSpaces() {
+        for (variation in listOf(InputType.TYPE_TEXT_VARIATION_URI, InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS)) {
+            openField(InputType.TYPE_CLASS_TEXT or variation)
+            swipe("happy")
+            key('.')
+            swipe("garden")
+            ime.onText("@") // held
+            swipe("example")
+            key('.')
+            swipe("com")
+            assertEquals("variation $variation", "happy.garden@example.com", text)
+        }
+    }
+
+    @Test
+    fun straightQuotesOpenAndClose() {
+        swipe("they")
+        swipe("said")
+        key('"')
+        swipe("hello")
+        key('"')
+        swipe("then")
+        swipe("left")
+        assertEquals("They said \"hello\" then left", text)
+        setField("")
+        key('"')
+        swipe("hello")
+        key(',')
+        key('"')
+        swipe("they")
+        swipe("said")
+        assertEquals("\"Hello,\" they said", text)
+        // An apostrophe inside or after a word still joins it.
+        setField("the dogs")
+        key('\'')
+        swipe("house")
+        assertEquals("the dogs' house", text)
+    }
+
+    /** Types [word] after "see " and keeps it, undoing an autocorrection. True if there was one. */
+    private fun typeAndKeep(word: String): Boolean {
+        setField("see ")
+        tap(word)
+        ime.onKey(Codes.SPACE)
+        val corrected = text != "see $word "
+        if (corrected) {
+            ime.onKey(Codes.DELETE)
+            ime.onKey(Codes.SPACE)
+        }
+        assertEquals("see $word ", text)
+        return corrected
+    }
+
+    @Test
+    fun aForgottenWordCanBeLearnedAgain() {
+        Core.forgetLearned(ime)
+        try {
+            for (forget in listOf({ Core.forget("ruan") }, { Core.forgetLearned(ime) })) {
+                assertTrue("not a word yet", typeAndKeep("ruan"))
+                typeAndKeep("ruan")
+                assertFalse("learned", typeAndKeep("ruan"))
+                assertFalse(Core.lexicon.find("ruan")!!.blocked)
+                forget()
+                assertTrue(Core.lexicon.find("ruan")!!.blocked)
+            }
+            assertTrue("forgotten", typeAndKeep("ruan"))
+        } finally {
+            Core.forgetLearned(ime)
+        }
+    }
+
+    @Test
+    fun offensiveWordsAreKeptWhenTypedButNotOffered() {
+        for (w in listOf("shit", "fuck", "bitch", "dick", "cum")) {
+            setField("oh ")
+            tap(w.dropLast(1))
+            assertFalse(w, w in shown())
+            tap(w.takeLast(1))
+            ime.onKey(Codes.SPACE)
+            assertEquals("oh $w ", text)
+        }
+        setField("oh ")
+        swipe("duck")
+        assertFalse("fuck" in shown())
+        // A word the user removed is not taken for a word, as before.
+        Core.forget("shot")
+        try {
+            assertEquals(null, Core.realWord("shot"))
+        } finally {
+            Core.lexicon.find("shot")!!.apply { blocked = false; userBlocked = false }
+        }
     }
 
     @Test

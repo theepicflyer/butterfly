@@ -206,7 +206,8 @@ object Core {
         val letters = Lexicon.lettersOf(w) ?: return
         val lower = w.lowercase()
         val e = lexicon.find(w)
-        if (e != null) {
+        // A forgotten word (still in the lexicon, hidden) is new again: two uses bring it back.
+        if (e != null && !isForgotten(e)) {
             if (e.userBlocked) return
             e.userCount = minOf(e.userCount + 1, 10_000)
             if (userCapitalized && e.display == lower && w.length > 1 && w.substring(1) == lower.substring(1)) {
@@ -234,12 +235,30 @@ object Core {
         val count = (pending[lower]?.second ?: 0) + 1
         if (count >= 2) {
             pending.remove(lower)
-            lexicon.add(w, NEW_WORD_PRIOR, learned = true)?.userCount = 2
+            lexicon.add(w, NEW_WORD_PRIOR, learned = true)?.let {
+                it.display = w
+                it.baseDisplay = w
+                it.blocked = false
+                it.userCount = 2
+            }
         } else {
             pending[lower] = w to count
         }
         dirty = true
     }
+
+    /**
+     * A learned word that was forgotten ([forget], [forgetLearned]): entries can't be removed, so
+     * it stays in the lexicon, hidden, with no uses.
+     */
+    private fun isForgotten(e: Lexicon.Entry) = e.learned && e.blocked && !e.userBlocked && e.userCount == 0
+
+    /**
+     * [word]'s entry if autocorrection should take it for a real word: also an offensive one, which
+     * is only kept from being offered, but not one the user removed or that was forgotten.
+     */
+    fun realWord(word: String): Lexicon.Entry? =
+        lexicon.find(word)?.takeIf { !it.blocked || (!it.userBlocked && !isForgotten(it)) }
 
     /** Records that [next] was typed right after [prev] in the same sentence. */
     fun learnPair(prev: String, next: String) {
@@ -333,7 +352,7 @@ object Core {
         for (i in 0 until lexicon.size) {
             val e = lexicon[i]
             val capitalized = !e.learned && e.display != e.baseDisplay
-            if (e.learned && e.blocked && !e.userBlocked && e.userCount == 0) continue // forgotten
+            if (isForgotten(e)) continue
             if (e.userCount == 0 && !e.learned && !e.userBlocked && !capitalized) continue
             val flags = buildString {
                 if (e.learned) append('L')
