@@ -1,0 +1,74 @@
+# Words picked by hand that the dictionary's sources lack or count too low: they are American and
+# mostly edited text. Read by build_dictionary.py. Written in the case the keyboard should use.
+# "@ 3.2" sets the zipf (log10 of uses per billion words) of the words below it; a word wordfreq
+# counts higher keeps wordfreq's. For comparison: "lunch" is 4.7, "noodle" 3.5, "tadpole" 2.7.
+# Words the dictionary already has keep their case there ("grab", "slack"), unless it is all capitals
+# there and lowercase here.
+# Left out on purpose, as they are far more often slips for another word: teh (the), hor (hot, for).
+
+# Singlish
+@ 3.6
+lah leh lor
+@ 3.2
+sia liao alamak aiyo aiya aiyah walao wah shiok paiseh kiasu atas chope makan tapau dabao jialat
+sian bojio kaypoh kiasi angmoh blur ulu lepak yumcha cheem gahmen Singlish
+
+# Family
+ahma ahgong gonggong popo yeye nainai jiejie meimei didi gege korkor kor
+
+# Food
+@ 3.4
+kopi roti prata laksa satay hawker matcha boba durian
+@ 3.1
+kaya nasi lemak rendang sambal pandan rojak popiah bak kut kway teow char siew mee goreng biryani
+briyani murtabak otah chendol cendol bandung milo ayam mala hotpot dimsum youtiao congee zichar cze
+wanton wonton tze yong tau foo bao mantou chwee kueh ondeh huay sotong ikan bilis belacan gula
+melaka calamansi pomelo rambutan mangosteen soursop longan lychee jackfruit teppanyaki udon soba
+gyoza tonkatsu donburi omakase izakaya yakitori takoyaki okonomiyaki onigiri mochi hojicha yuzu miso
+sashimi karaage katsu unagi kimchi bibimbap bulgogi tteokbokki japchae gochujang kimbap samgyeopsal
+soju banh pho bubur tikka naan dosa thosai idli vadai masala paneer burrata gnocchi focaccia ciabatta
+sourdough croissant kombucha charcuterie gelato tiramisu acai granola
+
+# Places in and around Singapore
+@ 3.2
+Sentosa Changi Orchard Jurong Tampines Bedok Bishan Bukit Timah Woodlands Punggol Sengkang
+@ 3.0
+Serangoon Hougang Yishun Clementi Batok Panjang Merah Tiong Bahru Toa Payoh Kio Novena Dhoby Ghaut
+Bugis Kallang Aljunied Paya Lebar Eunos Kembangan Simei Pasir Ris Geylang Katong Chiat Tanjong Pagar
+Raffles Shenton Sembawang Marsiling Kranji Choa Chu Kang Gombak Khatib Braddell Seletar Tuas Pulau
+Ubin Loyang Marymount Caldecott Farrer Buona Vista Vivocity Bayfront Johor Batam Bintan Penang
+Ipoh Langkawi Phuket Hokkaido Osaka Kyoto Okinawa Fukuoka Jeju Busan Taipei Shenzhen Guangzhou Sabah
+
+# Shops, services and institutions
+@ 3.2
+MRT HDB CPF NTUC NTU NUS SMU Shopee Lazada Carousell FairPrice PayNow Grab
+@ 3.0
+NRIC SGD BTO ERP COE LTA IRAS MOE MOH NSF SAF SMRT SBS DBS POSB OCBC UOB PayLah Singtel StarHub
+SingPass Gojek Foodpanda Deliveroo Koufu Kopitiam BreadTalk Watsons Decathlon Daiso Uniqlo Muji Donki
+Taobao Xiaohongshu WeChat Shein Temu Scoot Klook Agoda Traveloka Airbnb condo condos void
+hawkers SkillsFuture medisave medishield GST
+
+# Children
+@ 3.1
+naptime playdate playdates bedtime onesie onesies sippy potty babysitter babysit preschool preschooler
+kindy diapers strollers playpen teether swaddle swaddled Duplo Lego Bluey Peppa Paw babywearing
+weaning ezlink enrichment staycation staycations
+
+# Chat
+@ 3.8
+y'all
+@ 3.4
+omw nvm tmr ikr idc ily hmu ttyl brb rofl yolo ngl fomo gtg icymi obv probs lmk wfh OOO
+@ 3.1
+lowkey highkey bestie besties ghosted ghosting vibing vibey yass yasss slay sus cringe cringey meh
+bougie hangry adulting unfollow unfollowed doomscrolling shoutout wishlist rewatch rewatching collab
+collabs headshot headshots sheesh fam yikes themself wassup whatcha woohoo yay yup nah oof ooh ew
+
+# Work, home and gadgets
+autocorrect rebranded repurposed onboarding offboarding offsite onsite coworking walkthrough
+walkthroughs screenshots screenshot screenshotted livestream livestreaming livestreamed podcast
+podcasts bootcamp passcode paywall unsubscribe unsubscribed Zoom Slack Notion Figma Claude Anthropic
+OpenAI Gemini Copilot GitHub Reddit Discord Telegram WhatsApp Instagram TikTok Spotify Netflix Ikea
+Lululemon Birkenstock Crocs Dyson Xiaomi Garmin Fitbit Strava Peloton Airwrap Roomba robovac
+airfryer foldable foldables powerbank pilates padel bouldering pickleball ebike glamping
+parkrun
