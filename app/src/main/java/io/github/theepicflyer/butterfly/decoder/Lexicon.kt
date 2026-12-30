@@ -29,6 +29,9 @@ class Lexicon {
         /** Key index (0..25) of every letter. */
         val keys: ByteArray = ByteArray(letters.length) { (letters[it] - 'a').toByte() }
 
+        /** The letters in it, one bit each: a quick check for words that can't be alike ([Respeller]). */
+        val mask: Int = keys.fold(0) { m, k -> m or (1 shl k.toInt()) }
+
         /** Extra prior for words the user types often. */
         val userBoost: Float
             get() = if (userCount > 0) USER_BOOST * ln(1f + userCount) else 0f
@@ -79,9 +82,29 @@ class Lexicon {
         val e = Entry(word, letters, prior, learned, list.size)
         list.add(e)
         byKey[word.lowercase()] = e
-        sortedByLetters = null
-        byLength = null
+        // Put the word in the indexes rather than rebuilding them: a rebuild is a sort of the whole
+        // dictionary on the main thread, at the key press after each newly learned word.
+        sortedByLetters = sortedByLetters?.let { inserted(it, firstAfter(it, letters), e.index) }
+        byLength?.let { it[letters.length] = inserted(it[letters.length], it[letters.length].size, e.index) }
         return e
+    }
+
+    /** The position in [sorted] after every entry whose letters are [letters] or come before them. */
+    private fun firstAfter(sorted: IntArray, letters: String): Int {
+        var lo = 0
+        var hi = sorted.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (list[sorted[mid]].letters <= letters) lo = mid + 1 else hi = mid
+        }
+        return lo
+    }
+
+    private fun inserted(a: IntArray, at: Int, value: Int): IntArray {
+        val b = a.copyOf(a.size + 1)
+        a.copyInto(b, at + 1, at)
+        b[at] = value
+        return b
     }
 
     /** Entries whose letters start with [prefix], most likely first ([context]: see [prior]). */

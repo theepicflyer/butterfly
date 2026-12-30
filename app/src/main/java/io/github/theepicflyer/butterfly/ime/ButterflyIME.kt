@@ -1,31 +1,38 @@
 package io.github.theepicflyer.butterfly.ime
 
 import android.annotation.SuppressLint
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.inputmethodservice.InputMethodService
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.text.InputType
 import android.util.Log
+import android.util.Size
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.inputmethod.CorrectionInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
+import android.view.inputmethod.InlineSuggestionsRequest
+import android.view.inputmethod.InlineSuggestionsResponse
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.Toast
+import androidx.annotation.RequiresApi
 import io.github.theepicflyer.butterfly.R
 import io.github.theepicflyer.butterfly.SettingsActivity
 import io.github.theepicflyer.butterfly.decoder.KeyGeometry
@@ -54,6 +61,9 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
     private var suggestionsAllowed = true
     private var autocorrectAllowed = true
     private var learnAllowed = true
+
+    /** A web or email address: punctuation joins words here, so it gets no spaces of its own. */
+    private var addressField = false
 
     /** The field is the collection screen's: swipes go to [CollectLog], nothing is learned. */
     private var collecting = false
@@ -92,8 +102,11 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
     /** A space is owed before the next word (after picking a suggestion). */
     private var phantomSpace = false
 
-    /** (typed, corrected) right after an autocorrection, so delete can undo it. */
-    private var undoAutocorrect: Pair<String, String>? = null
+    /** [typed] was just autocorrected to [corrected], followed by [after]: a space, punctuation or a line break. */
+    private class Undo(val typed: String, val corrected: String, val after: String)
+
+    /** Right after an autocorrection, so delete can undo it. */
+    private var undoAutocorrect: Undo? = null
 
     /**
      * The word the user put the cursor in or on (tapping in the text, or sliding the space bar),
@@ -129,6 +142,25 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         updateSuggestions()
     }
 
+    private var chips: AutofillChips? = null
+
+    /** Counts autofill responses, so chips arriving late for an older one are dropped. */
+    private var chipsAsked = 0
+
+    /** Something was typed in this field since it opened. */
+    private var fieldEdited = false
+
+    private val clipboard by lazy { getSystemService(ClipboardManager::class.java) }
+    private val clipChanged = ClipboardManager.OnPrimaryClipChangedListener {
+        readClip()
+        updateSuggestions()
+    }
+
+    /** When the text in the clipboard was copied (0 without text there), and the one already pasted or flicked away. */
+    private var clipTime = 0L
+    private var clipDone = 0L
+    private val pasteExpired = Runnable { updatePaste() }
+
     private var shift = SHIFT_OFF
     private var lastShiftTime = 0L
     private var autoCaps = false
@@ -152,6 +184,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         super.onCreate()
         prefs = Prefs(this)
         prefs.sp.registerOnSharedPreferenceChangeListener(this)
+        clipboard.addPrimaryClipChangedListener(clipChanged)
         Core.load(this) { updateSuggestions() }
         SwipeLog.init(this)
         CollectLog.init(this)
@@ -159,6 +192,8 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
 
     override fun onDestroy() {
         prefs.sp.unregisterOnSharedPreferenceChangeListener(this)
+        clipboard.removePrimaryClipChangedListener(clipChanged)
+        mainHandler.removeCallbacks(pasteExpired)
         Core.saveIfDirty()
         super.onDestroy()
     }
@@ -206,7 +241,10 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         root = layout
         applyPrefs()
         applyTheme()
-        return KeyboardFrame(this, kv, layout)
+        val ch = AutofillChips(this)
+        chips = ch
+        st.onRoomChanged = { updateChips() }
+        return KeyboardFrame(this, kv, st, ch, layout)
     }
 
     /**
@@ -304,10 +342,14 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         readField(info)
         applyTheme()
         resetWord()
-        if (!restarting) swipedAlternatives.clear()
+        if (!restarting) {
+            swipedAlternatives.clear()
+            fieldEdited = false
+        }
         cursorWord = null
         afterDelete = false
         cursorWordShown = null
+        readClip()
         phantomSpace = false
         undoAutocorrect = null
         shift = SHIFT_OFF
@@ -341,21 +383,38 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         super.onFinishInputView(finishingInput)
     }
 
+    override fun onFinishInput() {
+        showChips(emptyList())
+        super.onFinishInput()
+    }
+
+    private fun privacyOf(info: EditorInfo): Privacy {
+        val cls = info.inputType and InputType.TYPE_MASK_CLASS
+        val variation = info.inputType and InputType.TYPE_MASK_VARIATION
+        return when {
+            cls == InputType.TYPE_CLASS_TEXT && (
+                variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+                    variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+                    variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+                ) -> Privacy.PASSWORD
+            cls == InputType.TYPE_CLASS_NUMBER && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD -> Privacy.PASSWORD
+            (info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0 -> Privacy.INCOGNITO
+            else -> Privacy.NONE
+        }
+    }
+
     private fun readField(info: EditorInfo) {
         val type = info.inputType
         val cls = type and InputType.TYPE_MASK_CLASS
         val variation = type and InputType.TYPE_MASK_VARIATION
-        val password = cls == InputType.TYPE_CLASS_TEXT && (
-            variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
-                variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
-                variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
-            ) || cls == InputType.TYPE_CLASS_NUMBER &&
-            (type and InputType.TYPE_MASK_VARIATION) == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        privacy = privacyOf(info)
+        val password = privacy == Privacy.PASSWORD
         val text = cls == InputType.TYPE_CLASS_TEXT
         val noSuggest = (type and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0
         val urlOrEmail = variation == InputType.TYPE_TEXT_VARIATION_URI ||
             variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
             variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
+        addressField = text && urlOrEmail
         gesturesAllowed = text && !password
         suggestionsAllowed = text && !password
         autocorrectAllowed = text && !password && !noSuggest && !urlOrEmail
@@ -365,11 +424,6 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         collecting = text && !password && CollectLog.phrase != null && info.packageName == packageName
         if (collecting) learnAllowed = false
         multiLine = text && (type and InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0
-        privacy = when {
-            password -> Privacy.PASSWORD
-            (info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0 -> Privacy.INCOGNITO
-            else -> Privacy.NONE
-        }
         // A multi-line field can still ask for an action (Google's search box is multi-line
         // with Search); it then wins over a new line. Plain multi-line EditTexts set
         // IME_FLAG_NO_ENTER_ACTION, so they keep the new line.
@@ -593,8 +647,8 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         ic.beginBatchEdit()
         if (composing.isNotEmpty()) commitWord(ic, autocorrect = false)
         phantomSpace = false
-        val before = ic.getTextBeforeCursor(1, 0)
-        val spaced = !before.isNullOrEmpty() && needsSpaceAfter(before[before.length - 1])
+        val before = ic.getTextBeforeCursor(2, 0)
+        val spaced = !before.isNullOrEmpty() && needsSpaceAfter(before)
         if (spaced) ic.commitText(" ", 1)
         updateAutoCaps()
         val mode = caseMode()
@@ -677,16 +731,16 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         if (composing.isEmpty() || swipePicked) updateSuggestions() // next words follow the shift
     }
 
-    private fun onDelete(ic: InputConnection, undo: Pair<String, String>?) {
+    private fun onDelete(ic: InputConnection, undo: Undo?) {
         undoAutocorrect = null
         if (undo != null && composing.isEmpty()) {
-            // Backspace right after an autocorrection restores what was typed.
-            val (typed, corrected) = undo
-            val before = ic.getTextBeforeCursor(corrected.length + 1, 0)?.toString()
-            if (before == "$corrected ") {
+            // Backspace right after an autocorrection takes back what set it off (the space, say)
+            // and restores what was typed.
+            val fixed = undo.corrected + undo.after
+            if (ic.getTextBeforeCursor(fixed.length, 0)?.toString() == fixed) {
                 ic.beginBatchEdit()
-                ic.deleteSurroundingText(corrected.length + 1, 0)
-                composing.append(typed)
+                ic.deleteSurroundingText(fixed.length, 0)
+                composing.append(undo.typed)
                 fromGesture = false
                 suppressAutocorrect = true
                 tapX.clear(); tapY.clear()
@@ -766,18 +820,17 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         val now = SystemClock.uptimeMillis()
         ic.beginBatchEdit()
         if (composing.isNotEmpty()) {
-            val wasTyped = !fromGesture
-            val typed = composing.toString()
-            val committed = commitWord(ic, autocorrect = true)
+            commitWord(ic, autocorrect = true, after = " ")
             ic.commitText(" ", 1)
-            if (wasTyped && committed != typed) undoAutocorrect = typed to committed
-            lastSpaceTime = 0
+            lastSpaceTime = now
         } else if (phantomSpace) {
             ic.commitText(" ", 1)
-            lastSpaceTime = 0
+            lastSpaceTime = now
         } else {
             val before = ic.getTextBeforeCursor(2, 0)
-            if (prefs.doubleSpacePeriod && now - lastSpaceTime < 600 && before != null && before.length == 2 && before[1] == ' ' &&
+            // Not in passwords, numbers and addresses, where two spaces are two spaces.
+            val sentences = suggestionsAllowed && !addressField
+            if (prefs.doubleSpacePeriod && sentences && now - lastSpaceTime < 600 && before != null && before.length == 2 && before[1] == ' ' &&
                 before[0].isLetterOrDigit()
             ) {
                 ic.deleteSurroundingText(1, 0)
@@ -795,7 +848,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
     }
 
     private fun onEnter(ic: InputConnection) {
-        if (composing.isNotEmpty()) commitWord(ic, autocorrect = true)
+        if (composing.isNotEmpty()) commitWord(ic, autocorrect = true, after = if (multiLine) "\n" else null)
         phantomSpace = false
         when {
             multiLine -> ic.commitText("\n", 1)
@@ -819,8 +872,8 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         val punctuation = ch in ".,!?;:)"
         // A swiped or picked word is still owed its space before a digit or symbol ("hello 5"),
         // but not before punctuation that ends the word ("hello!").
-        val owed = (if (composing.isNotEmpty()) fromGesture else phantomSpace) && !attachesToWord(code)
-        if (composing.isNotEmpty()) commitWord(ic, autocorrect = punctuation)
+        val owed = (if (composing.isNotEmpty()) fromGesture else phantomSpace) && !attachesToWord(ic, code)
+        if (composing.isNotEmpty()) commitWord(ic, autocorrect = punctuation, after = ch)
         phantomSpace = false
         if (owed) ic.commitText(" ", 1)
         ic.commitText(ch, 1)
@@ -830,8 +883,18 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         updateSuggestions()
     }
 
-    /** Characters typed straight after a word, with no space: closing punctuation and joiners. */
-    private fun attachesToWord(code: Int) = Character.charCount(code) == 1 && code.toChar() in ATTACHED
+    /**
+     * Characters typed straight after a word, with no space: closing punctuation and joiners, a
+     * quote that closes one opened earlier in the line, and in addresses every symbol ("name@").
+     */
+    private fun attachesToWord(ic: InputConnection, code: Int): Boolean = when {
+        code == '"'.code -> {
+            val line = ic.getTextBeforeCursor(LM_CHARS, 0)?.toString()?.substringAfterLast('\n') ?: ""
+            line.count { it == '"' } % 2 == 1
+        }
+        addressField && !Character.isLetterOrDigit(code) -> true
+        else -> Character.charCount(code) == 1 && code.toChar() in ATTACHED
+    }
 
     /** A character chosen from a long-press popup. */
     override fun onText(text: String) {
@@ -925,6 +988,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         ep.visibility = if (show) View.VISIBLE else View.GONE
         kv.visibility = if (show) View.GONE else View.VISIBLE
         st.visibility = if (show) View.GONE else View.VISIBLE
+        updateChips()
     }
 
     override fun onEmoji(text: String) {
@@ -973,6 +1037,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
             updateSuggestions()
         } else {
             val capitalVote = userCapitalized && midSentence(ic)
+            resumed?.let { if (it != word) Core.endProbation(it) }
             if (resumed == composing.toString()) keepAlternatives(from = composing.toString(), to = word)
             ic.commitText(word, 1)
             if (recording) SwipeLog.typed(word)
@@ -1028,6 +1093,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
             ic.endBatchEdit()
             if (recording) SwipeLog.typed(word)
             if (learnAllowed && prefs.learn) Core.learn(word, typed = false, userCapitalized = false)
+            Core.endProbation(at.word)
             cursorWordShown = null // the word was learned
             keepAlternatives(from = at.word, to = word)
         }
@@ -1087,8 +1153,107 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         startActivity(Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
+    // ---- autofill ----
+
+    /** The system asks what chips to have the password manager's suggestions drawn as. */
+    @RequiresApi(Build.VERSION_CODES.R)
+    override fun onCreateInlineSuggestionsRequest(uiExtras: Bundle): InlineSuggestionsRequest? {
+        val info = currentInputEditorInfo ?: return null // may come before onStartInputView read it
+        return AutofillChips.request(this, KeyboardTheme.from(this, privacyOf(info)), uiExtras)
+    }
+
+    /** Comes for a new field, and again as what is typed narrows them down; empty: none (any more). */
+    @RequiresApi(Build.VERSION_CODES.R)
+    override fun onInlineSuggestionsResponse(response: InlineSuggestionsResponse): Boolean {
+        // Pinned ones (the password manager's own button) go last.
+        val offered = response.inlineSuggestions.sortedBy { it.info.isPinned }
+        if (offered.isEmpty()) {
+            showChips(emptyList())
+            return true
+        }
+        val asked = ++chipsAsked
+        val views = arrayOfNulls<View>(offered.size)
+        var left = offered.size
+        val size = Size(ViewGroup.LayoutParams.WRAP_CONTENT, AutofillChips.heightPx(this))
+        for ((i, s) in offered.withIndex()) {
+            s.inflate(this, size, mainExecutor) { view ->
+                views[i] = view // null if it couldn't be drawn
+                if (--left == 0 && asked == chipsAsked) showChips(views.filterNotNull())
+            }
+        }
+        return true
+    }
+
+    internal fun showChips(views: List<View>) {
+        chipsAsked++
+        chips?.setChips(views)
+        updateChips()
+    }
+
+    /** Chips cover the words until something is typed, then only while there are no words. */
+    private fun updateChips() {
+        val ch = chips ?: return
+        val st = strip ?: return
+        val show = !ch.isEmpty && st.visibility == View.VISIBLE && !(fieldEdited && st.hasWords)
+        st.covered = show
+        ch.visibility = if (show) View.VISIBLE else View.GONE
+        (ch.parent as? KeyboardFrame)?.placeChips()
+    }
+
+    // ---- clipboard ----
+
+    /**
+     * Notes whether there is text in the clipboard and since when. Only its description is read:
+     * the text itself isn't touched until the paste button is tapped ([onPaste]).
+     */
+    private fun readClip() {
+        val clip = try {
+            clipboard.primaryClipDescription
+        } catch (e: Exception) {
+            null
+        }
+        clipTime = if (clip?.hasMimeType("text/*") == true) clip.timestamp else 0
+    }
+
+    /** Shows the paste button for a while after something was copied, between words. */
+    private fun updatePaste() {
+        mainHandler.removeCallbacks(pasteExpired)
+        val left = clipTime + PASTE_MS - System.currentTimeMillis()
+        val offer = clipTime != 0L && clipTime != clipDone && left in 1..PASTE_MS && !collecting
+        strip?.paste = offer && (composing.isEmpty() || swipePicked)
+        if (offer) mainHandler.postDelayed(pasteExpired, left)
+    }
+
+    override fun onPaste() {
+        val ic = currentInputConnection ?: return
+        markEdit()
+        undoAutocorrect = null
+        clipDone = clipTime
+        val text = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text
+        val owed = composing.isNotEmpty() || phantomSpace
+        ic.beginBatchEdit()
+        if (composing.isNotEmpty()) commitWord(ic, autocorrect = false)
+        phantomSpace = false
+        if (text.isNullOrEmpty()) {
+            ic.endBatchEdit()
+            ic.performContextMenuAction(android.R.id.paste) // the app may make something of it
+        } else {
+            if (owed && !text[0].isWhitespace()) ic.commitText(" ", 1)
+            ic.commitText(text, 1)
+            ic.endBatchEdit()
+        }
+        updateAutoCaps()
+        updateSuggestions()
+    }
+
+    override fun onPasteDismissed() {
+        clipDone = clipTime
+        updatePaste()
+    }
+
     private fun updateSuggestions() {
         val st = strip ?: return
+        updatePaste()
         if (!suggestionsAllowed || !Core.ready) {
             stopLmWait()
             st.setSuggestions(emptyList())
@@ -1127,14 +1292,20 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         if (correction != null) out.add(correction)
         out.add(typed)
         val letters = Lexicon.lettersOf(typed)
-        val geo = tapGeometry
-        if (letters != null && geo != null && tapX.size == letters.length && geo === keyboard?.geometry) {
-            for (r in Core.corrector.correct(tapX.toFloatArray(), tapY.toFloatArray(), geo, 3, context)) {
-                out.add(matchCase(r.entry.display, typed))
-            }
-        }
         if (letters != null) {
-            for (e in Core.lexicon.completions(letters, 4, context = context)) out.add(matchCase(e.display, typed))
+            // Fixes for what is typed and longer words it may become, the likeliest first.
+            val others = ArrayList<Pair<String, Float>>()
+            val geo = tapGeometry
+            val tapped = geo != null && tapX.size == letters.length && geo === keyboard?.geometry
+            if (tapped) for (f in Core.typoFixer.fixes(letters, tapX.toFloatArray(), tapY.toFloatArray(), geo, 4, context)) {
+                others.add(f.entry.display to f.score)
+            }
+            val unknown = if (tapped) Core.typoFixer.unknownPrior(letters.length, geo) else 0f
+            for (e in Core.lexicon.completions(letters, 4, context = context)) {
+                others.add(e.display to Core.lexicon.prior(e.index, context) - unknown)
+            }
+            others.sortByDescending { it.second }
+            for ((w, _) in others) out.add(matchCase(w, typed))
         }
         st.setSuggestions(out.toList())
     }
@@ -1351,12 +1522,13 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
     private fun autocorrection(typed: String, context: FloatArray? = lmResult(afterComposing = false)?.priors): String? {
         if (!autocorrectAllowed || !prefs.autocorrect || suppressAutocorrect || !Core.ready) return null
         if (resumed?.startsWith(typed) == true) return null // picked back up, nothing added
+        if (Core.onProbation(typed)) return null
         if (prefs.autoCaps && typed == typed.lowercase()) Core.capitalizedForm(typed)?.let { return it }
         val letters = Lexicon.lettersOf(typed) ?: return null
         if (letters.length < 2 || tapX.size != letters.length) return null
         val geo = tapGeometry ?: return null
         if (geo !== keyboard?.geometry) return null
-        val known = Core.lexicon.find(typed)?.takeIf { !it.blocked }
+        val known = Core.realWord(typed)
         // On one row a tap easily lands on the next letter, which can spell another real word,
         // so a known word is replaced too, but only by a clearly better one.
         val oneRow = geo.rowY != null
@@ -1375,22 +1547,32 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         }
         val xs = tapX.toFloatArray()
         val ys = tapY.toFloatArray()
-        val best = Core.corrector.correct(xs, ys, geo, 1, context).firstOrNull() ?: return null
-        if (best.spatialCost > 0.5f * letters.length + 0.6f) return null
-        if (known != null && (best.entry === known || best.score - Core.corrector.score(known, xs, ys, geo, context) < ONE_ROW_MARGIN)) return null
-        val fixed = matchCase(best.entry.display, typed)
+        val best = if (known == null) {
+            Core.typoFixer.fixes(letters, xs, ys, geo, 1, context).firstOrNull()?.takeIf { it.score > 0 }?.entry
+        } else {
+            Core.corrector.correct(xs, ys, geo, 1, context).firstOrNull()?.takeIf {
+                it.entry !== known && it.spatialCost <= 0.5f * letters.length + 0.6f &&
+                    it.score - Core.corrector.score(known, xs, ys, geo, context) >= ONE_ROW_MARGIN
+            }?.entry
+        } ?: return null
+        val fixed = matchCase(best.display, typed)
         return if (fixed == typed) null else fixed
     }
 
     // ---- helpers ----
 
-    /** Commits the composing word (optionally autocorrected) and returns what was committed. */
-    private fun commitWord(ic: InputConnection, autocorrect: Boolean): String {
+    /**
+     * Commits the composing word (optionally autocorrected) and returns what was committed.
+     * [after]: what the caller puts right behind it, if delete can take an autocorrection back.
+     */
+    private fun commitWord(ic: InputConnection, autocorrect: Boolean, after: String? = null): String {
         val typed = composing.toString()
         val word = (if (autocorrect && !fromGesture) autocorrection(typed, lmResult(afterComposing = false, use = "autocorrect")?.priors) else null) ?: typed
         val capitalVote = userCapitalized && word == typed && midSentence(ic)
         ic.commitText(word, 1)
         if (word != typed) flashCorrection(ic, typed, word)
+        if (word != typed && after != null) undoAutocorrect = Undo(typed, word, after)
+        resumed?.let { if (it != word) Core.endProbation(it) }
         if (recording && !fromGesture) SwipeLog.typed(word)
         if (fromGesture) settleTouch(word)
         if (learnAllowed && prefs.learn && resumed?.startsWith(word) != true) {
@@ -1472,6 +1654,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
 
     private fun markEdit() {
         lastEditTime = SystemClock.uptimeMillis()
+        fieldEdited = true
         cursorWord = null
         cursorMoving = false
         afterDelete = false
@@ -1496,7 +1679,17 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         else -> CASE_NONE
     }
 
-    private fun needsSpaceAfter(c: Char): Boolean = !c.isWhitespace() && c !in "([{\"'“‘/@#-_—"
+    /** Whether a swiped word gets a space before it after [before], the last two characters there. */
+    private fun needsSpaceAfter(before: CharSequence): Boolean {
+        val c = before[before.length - 1]
+        return when {
+            c.isWhitespace() -> false
+            addressField -> c.isLetterOrDigit() // "name.", "name@": the next word joins on
+            // A straight quote right after a word closes it; after a space it opens the next.
+            c == '"' || c == '\'' -> before.length > 1 && !before[0].isWhitespace() && before[0] !in OPENING
+            else -> c !in OPENING
+        }
+    }
 
     private fun applyCase(word: String, mode: Int): String = when (mode) {
         CASE_ALL -> word.uppercase()
@@ -1547,8 +1740,14 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         /** Longest the strip waits for the language model before showing words without it. */
         private const val LM_WAIT_MS = 300L
 
+        /** How long after copying something the bar offers to paste it. */
+        internal const val PASTE_MS = 3 * 60_000L
+
         /** Typed right after a word without the space it would otherwise get. */
-        private const val ATTACHED = ".,!?;:)]}>%'\"’”…-–—_/\\"
+        private const val ATTACHED = ".,!?;:)]}>%'’”…-–—_/\\"
+
+        /** A swiped word goes straight after these, with no space. */
+        private const val OPENING = "([{“‘/@#-_—"
 
         /**
          * On one row, how much better (log-probability) a correction must score than the tapped
@@ -1568,10 +1767,38 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
  * of the insets. Switching rows then animates without resizing the window: resizing it every
  * frame stuttered on the phone.
  */
-private class KeyboardFrame(context: Context, private val kv: KeyboardView, content: View) : FrameLayout(context) {
+private class KeyboardFrame(
+    context: Context,
+    private val kv: KeyboardView,
+    private val strip: SuggestionStrip,
+    private val chips: AutofillChips,
+    private val content: View,
+) : FrameLayout(context) {
     init {
         clipChildren = false // key popups can reach above the strip
         addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+        addView(chips, LayoutParams(0, 0)) // see placeChips
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        placeChips()
+    }
+
+    /** Puts [chips] over the strip's room for words. */
+    fun placeChips() {
+        if (chips.visibility != VISIBLE || strip.height == 0) return
+        val (from, to) = strip.room()
+        val x = content.left + strip.left
+        val y = content.top + strip.top
+        val w = (to - from).toInt()
+        chips.gap = strip.gap?.takeIf { it.first > from && it.second < to }
+            ?.let { (it.first - from).toInt() to (it.second - from).toInt() }
+        chips.measure(
+            MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(strip.height, MeasureSpec.EXACTLY),
+        )
+        chips.layout(x + from.toInt(), y, x + from.toInt() + w, y + strip.height)
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {

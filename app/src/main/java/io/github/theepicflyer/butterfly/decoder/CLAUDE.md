@@ -7,7 +7,8 @@ Pure Kotlin, no Android dependencies, so it runs fast in JVM unit tests. Coordin
 - `GestureDecoder.kt`: swipe decoding. Two or more strokes means two thumbs. For each word, a depth-first search assigns every letter to a stroke (`search`/`evaluate`): a stroke may take letters on its own half (`KeyGeometry.SIDE` of its start key), or letters on the other half that its path passes within `crossRadius` of (cost `crossWeight` each). Each stroke's first and last letters must be in its start/end masks; assignments whose letters are wildly out of time order (`orderSlackMs`) are skipped. Each stroke is compared with the ideal path through its letters by DTW, plus endpoint and corner terms, combined with the frequency prior. The top `rerank` candidates are re-ranked with thumb timing ("from" vs "form"), which can also pick a different assignment. Tunables are in `GestureDecoder.Params`.
 - `TapCorrector.kt`: corrections for tapped words, from tap positions.
 - `Respeller.kt`: other spellings for a word already in the text, where no tap positions are left (the cursor put in a word, see `ime/CLAUDE.md`). Weighted edit distance (OSA: letter added, dropped, replaced, two swapped), cheaper for a neighboring QWERTY key (0.7), a doubled letter too many (0.6) or one left out of a double (0.8), a swap (0.8), or the same letters in another form (0.3, "dont" → "don't"). At most 1 edit for 3-4 letters, 2 above; none under 3 letters. Ranked by prior − 5 nats per edit. On the full dictionary (Python port): "especiallly" → especially, "recieve" → receive, "thier" → their, "becuase" → because, "helko" → hello.
-- `Lexicon.kt`: the dictionary (`assets/words_en.txt`, built by `tools/build_dictionary.py`), learned words, blocked words, completions. One entry per lowercase word; `display` is the form committed, `baseDisplay` the file's case ("Claude", "iPhone"), which "Forget learned words" goes back to. Entries are never removed, so `Entry.index` stays valid; it indexes the language model's per-word arrays.
+- `TypoFixer.kt`: what replaces a tapped word the dictionary lacks, and the fixes the bar offers. Puts `TapCorrector` (a neighboring key) and `Respeller` (a letter swapped, left out or added: 6 nats per edit, one edit, two from 7 letters) on one scale and compares them with the chance that the word is meant as typed (`unknownPrior`, by length). Before 0.20 any same-length word near enough won, however unlikely. See "Tapped typos".
+- `Lexicon.kt`: the dictionary (`assets/words_en.txt`, built by `tools/build_dictionary.py`), learned words, blocked words, completions. One entry per lowercase word; `display` is the form committed, `baseDisplay` the file's case ("Claude", "iPhone"), which "Forget learned words" goes back to. Entries are never removed, so `Entry.index` stays valid; it indexes the language model's per-word arrays. A word added later is put into the sorted and by-length indexes in place: rebuilding them took 35-45 ms on a desktop JVM, on the main thread, at the key press after each newly learned word.
 - Context: `GestureDecoder.decode`, `TapCorrector.correct`/`score` and `Lexicon.completions` take an optional `context`, priors from the language model indexed like the lexicon (see `lm/CLAUDE.md`). `Lexicon.prior(i, context)` uses it for the entries it covers (learned words added since keep their frequency) and adds the user boost either way. Null means word frequency, as before.
 - `NextWords.kt`: next-word suggestions. A table of up to 8 next words per word with P(next | word) (`assets/bigrams_en.txt`, built by `tools/build_bigrams.py` from web text: formal, and "it's"/"I'll" have nothing because the source has no apostrophes), plus pairs the user typed, which add n / (N + 2): typed once beats all but the strongest table pairs ("thank you" is 0.67). Not used to rank swipes or corrections. With the language model, `predict` takes its word probabilities instead of the table (the user's pairs still add), and works without a previous word.
 - `TouchOffsets.kt`: where this person's thumbs land on each key, learned from swiped words they kept, one table per layout (key centers relative to Q, so the number row and screen width share one). The IME decodes with `apply(geometry)`, which moves each key center by its learned offset. It learns the start and end of each stroke against the first and last letter that stroke swiped: on the split layout per half (a thumb's letters are those on its half), on the full layout from one-finger words only. A key's mean is pulled toward its half's mean while it has few samples (`PER_KEY` 3), the half's toward zero (`PER_HALF` 5); counts are capped (40 per key, 200 per half), so old samples fade; shifts are clamped to a key; samples over 1.5 keys off are skipped. One row moves x only. Replay (`RecordedSwipesTest.learningWhereThumbsLand`, learning only from earlier swipes whose word was in the top three), with lm-3 at the old 0.75 `endpointMargin`: 82.9% → 87.8% of 556 (at 0.9: 84.5% → 89.4%). By group: split 2026-12-11 73.0 → 87.4% (row stagger off; the right thumb landed about 0.4 key right, 0.9 on H, where staggered keys would be); folded 2026-12-04 78.8 → 86.3; split 2026-12-04 89.5 → 91.2; folded 2026-12-11 88.4 → 87.1. Variants tried on the same replay:
@@ -25,6 +26,24 @@ Pure Kotlin, no Android dependencies, so it runs fast in JVM unit tests. Coordin
 - Simulated numbers (`DecoderAccuracyTest.oneRowLayouts`, posSd 0.28 as elsewhere): two thumbs split 78% top-1 on common words, one finger folded 63%, two thumbs folded 76%. Two thumbs beat one finger: the interleaving carries information a 1D path lacks.
 - Taps: `TapCorrector.rowSigma` 0.3 (vs 0.45), and the IME replaces a tapped real word when a correction beats it by `ONE_ROW_MARGIN` (2 nats). Without the tighter sigma a precise "nut" became "but". Learned words get a prior boost, so a word typed on purpose a few times stops being replaced.
 - Ideas not tried: a speed term (fingers slow at letters in the middle of a straight run, which DTW on arc length ignores).
+
+## Tapped typos (Dec 30 2026)
+
+- Simulated slips in common words, tapped with 0.18 key of scatter, by the letters typed; "unknown" are 400 words per length that wordfreq has and the dictionary doesn't (names, acronyms). Fixed right, before 0.20 → now:
+
+  | Letters | Swapped | Left out | Extra | Neighbor key | Unknown changed |
+  |---|---|---|---|---|---|
+  | 3 | 4 → 81% | 0 → 19% | | 92 → 92% | 65 → 30% |
+  | 4 | 6 → 79% | 0 → 23% | 0 → 82% | 92 → 88% | 60 → 41% |
+  | 5 | 13 → 78% | 0 → 49% | 0 → 84% | 95 → 94% | 53 → 35% |
+  | 6 | 17 → 91% | 0 → 68% | 0 → 80% | 99 → 99% | 37 → 30% |
+  | 7+ | 16 → 95% | 0 → 81% | 0 → 88% | 100 → 99% | 12 → 12% |
+
+- With the language model's priors on the collection phrases: swapped 97%, left out 80%, extra 95%, neighbor 99%, fewer unknown words changed than without. `unknownPrior` fits both scales.
+- One row: edits rarely help (the letters read from taps are off anyway: swapped 20-28%), so mostly the unknown-word threshold matters there: unknown 4+ letters changed 54 → about 25%.
+- The bar: fixes and completions in one list by score. The word being typed is among the two slots beside the typed letters 63% of the time after 2+ letters, against 20% when same-length corrections came first.
+- 0.3 ms a word on a desktop JVM. `Lexicon.Entry.mask` (which letters a word has) skips most words before the edit distance.
+- A word in the dictionary is never fixed (except on one row), so misspellings must stay out of it: "teh" was in (`NOT_WORDS` in `tools/build_dictionary.py`).
 
 ## Changing the decoder
 
@@ -53,10 +72,12 @@ Simulated noisy swipes (`DecoderAccuracyTest`), without the language model:
 | Two thumbs, split, common words | 93% | 98% |
 | Two thumbs, split, random words from the top 10k | 86% | 96% |
 | One finger, full layout, common words | 88% | 96% |
-| One row, two thumbs, split, common words | 79% | 90% |
+| One row, two thumbs, split, common words | 76% | 88% |
 | One row, two thumbs, split, random words from the top 10k | 53% | 77% |
-| One row, one finger, folded, common words | 66% | 82% |
-| One row, two thumbs, folded, common words | 79% | 89% |
+| One row, one finger, folded, common words | 68% | 83% |
+| One row, two thumbs, folded, common words | 73% | 88% |
+
+One-row numbers rest on 400 words each, so they move by 2 to 4 points when the dictionary changes which words are drawn. To judge a dictionary change, decode the same swipes with both: the 343 words added in 0.20 changed no top word in 6,000 swipes.
 
 Tapped words on one row are corrected right 97% of the time in simulation (taps aimed within 0.2 key widths). Decoding takes about 3 ms per word on a desktop JVM, two to three times that on one row. Real recordings: see `RecordedSwipesTest` above; with the model, `lm/CLAUDE.md`.
 
@@ -92,3 +113,11 @@ Tapped words on one row are corrected right 97% of the time in simulation (taps 
 - `cornerWeight` 1.5 → 1: split 64.2 → 67.9%, folded 82.2 → 82.6%, the collected recordings unchanged (78.8%; with the model 85.3 → 85.9%), the simulator within noise. 0.5 and 0.75 scored like 1.
 - `endpointMargin` 1.0 (from 0.75) added 1–2 points on both recordings but doubled decode time (two thumbs 1.7 → 3.7 ms, one finger 3.4 → 9.2 ms per word on a desktop JVM, and decoding runs on the main thread), so it stayed 0.75. It is now 0.9 (Dec 12, see "Margin and pruning").
 - The other knobs (lm, sigma, ew, xw, tscale, lw, cr) each moved it by a point or less.
+
+## Measured, not built (Dec 30 2026)
+
+Recorded swipes are the 556 collected ones, with lm-3 and learned offsets.
+
+- Room left in ranking: 500 of 556 right, 17 more in the top three, none at 4 to 8, 39 not found or far down (mostly letters the thumbs never reached). Better ranking alone can win at most about 3 points.
+- Word use counts don't hurt over time: after 1k to 100k words of simulated use, 88.7–89.9% against 89.9% with none. Capping the boost at 2 nats scored about 0.5 point higher, within noise.
+- Revising the previous swiped word once the next one is known (381 pairs): first word 92.7 → 93.4% (3 fixed, 0 broken at a margin of 1 nat).

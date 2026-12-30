@@ -25,6 +25,7 @@ ICONS = {
     # The suggestion bar's switch between the one-row and the full letters page.
     "key_one_row": ("unfold_less", "wght600"),
     "key_all_rows": ("unfold_more", "wght600"),
+    "key_paste": ("content_paste", "wght600"),
 }
 
 TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>

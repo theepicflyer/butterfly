@@ -6,6 +6,7 @@ Usage:
     python3 tools/count_words.py wildchat COUNTS/wildchat.tsv ...   (see its docstring)
     python3 tools/count_words.py fineweb COUNTS/fineweb.tsv ...
     python3 tools/build_dictionary.py COUNTS
+    python3 tools/build_dictionary.py --extras     (only adds extra_words.txt to the current list)
 
 Output format: one word per line, "word<TAB>zipf*100", most frequent first, in the case the
 word is usually written ("Claude", "iPhone", "Thursday", "the").
@@ -28,6 +29,8 @@ MAX_WORDS most frequent, words below KEEP_ANY_ZIPF are kept only if a spelling d
 knows them: SCOWL's English lists up to
 size 70 (npm package `wordlist-english`) or Hunspell en_US (npm `dictionary-en`), which also
 has proper names. Both are downloaded from the npm registry once and cached.
+
+extra_words.txt holds words picked by hand (Singapore, food, family, chat, brands), with a zipf.
 """
 import collections
 import io
@@ -77,9 +80,13 @@ MIN_TYPED = 10
 NEW_MIN_ACRONYM_ZIPF = 3.3
 # Slang the sources under-count (no social media in them), added at NEW_MIN_ZIPF.
 EXTRA = "rizz delulu situationship".split()
+# More words picked by hand, each with its zipf.
+EXTRA_FILE = os.path.join(os.path.dirname(__file__), "extra_words.txt")
 # Latin-script languages whose words leak into both sources ("trong", "untuk", "mga", "esta").
 # A new word more frequent in one of them than in English is left out.
 FOREIGN = "ca cs da de es fi fil fr hu id it lt lv ms nb nl pl pt ro sk sl sv tr vi".split()
+# In wordfreq, but nearly always a slip when typed; as a word it would never be corrected.
+NOT_WORDS = {"teh"}
 # Frequent in recent text but not words to offer: file types, units, spam.
 NOT_NEW = set("""apk vms dbt idp ltc sqm sarms rtp epub""".split())
 
@@ -192,10 +199,75 @@ def display_case(w, sources, common):
     return w
 
 
+def read_extras():
+    """[(word in its case, zipf)] from extra_words.txt."""
+    out = []
+    zipf = None
+    seen = set()
+    for line in open(EXTRA_FILE, encoding="utf-8"):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("@"):
+            zipf = float(line[1:])
+            continue
+        for w in line.split():
+            assert zipf is not None and WORD_RE.match(w.lower()) and w.lower() not in seen, w
+            seen.add(w.lower())
+            out.append((w, zipf))
+    return out
+
+
+def with_extras(shown, freq):
+    """[shown] ((word in its case, zipf), most frequent first) with the hand-picked words: added,
+    or raised to their zipf if they are there already. Those keep the case they have, except that
+    a lowercase one here undoes capitals ("BRB"). [freq]: wordfreq's zipf by lowercase word, used
+    where it is higher."""
+    place = {w.lower(): i for i, (w, _) in enumerate(shown)}
+    out = list(shown)
+    added = raised = 0
+    for w, z in read_extras():
+        i = place.get(w.lower())
+        if i is None:
+            out.append((w, max(z, freq.get(w.lower(), 0.0))))
+            added += 1
+        else:
+            shout = out[i][0].isupper() and w.islower()
+            raised += out[i][1] < z
+            out[i] = (w if shout else out[i][0], max(z, out[i][1]))
+    out.sort(key=lambda p: -round(p[1] * 100))  # stable: the rest keeps its order
+    print(f"extra_words.txt: {added} added, {raised} raised")
+    return out
+
+
+def write(shown):
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    with open(out_path, "w", encoding="utf-8") as f:
+        for d, z in shown:
+            f.write(f"{d}\t{int(round(z * 100))}\n")
+
+
+def add_extras_only():
+    shown = []
+    for line in open(out_path, encoding="utf-8"):
+        w, z = line.rstrip("\n").split("\t")
+        if w not in NOT_WORDS:
+            shown.append((w, int(z) / 100))
+    top = wordfreq.top_n_list("en", 250_000, wordlist="large")
+    extras = {w.lower() for w, _ in read_extras()}
+    freq = {w: wordfreq.zipf_frequency(w, "en", wordlist="large") for w in top if w in extras}
+    shown = with_extras(shown, freq)
+    write(shown)
+    print(f"wrote {len(shown)} words to {os.path.normpath(out_path)}")
+    return 0
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         print(__doc__)
         return 2
+    if sys.argv[1] == "--extras":
+        return add_extras_only()
     counts_dir = sys.argv[1]
     raw = wordfreq.top_n_list("en", 250_000, wordlist="large")
     freq = {}
@@ -204,7 +276,7 @@ def main() -> int:
             continue
         if len(w) == 1 and w not in SINGLE_LETTERS:
             continue
-        if len(w) == 2 and w not in TWO_LETTER_WORDS:
+        if len(w) == 2 and w not in TWO_LETTER_WORDS or w in NOT_WORDS:
             continue
         freq[w] = wordfreq.zipf_frequency(w, "en", wordlist="large")
 
@@ -262,11 +334,8 @@ def main() -> int:
     common = common_words()
     shown = [(display_case(w, sources, common), z) for w, z in out]
     cased = sum(1 for (d, _), (w, _) in zip(shown, out) if d != w)
-
-    os.makedirs(os.path.dirname(out_path), exist_ok=True)
-    with open(out_path, "w", encoding="utf-8") as f:
-        for d, z in shown:
-            f.write(f"{d}\t{int(round(z * 100))}\n")
+    shown = with_extras(shown, freq)
+    write(shown)
     print(f"wrote {len(shown)} words to {os.path.normpath(out_path)} (min zipf {out[-1][1]:.2f}; "
           f"dropped {unknown} rare words no spelling dictionary knows; {len(new)} new words; {cased} cased)")
     print("new:", " ".join(d for d, z in shown if d.lower() in dict(new)))

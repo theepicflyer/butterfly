@@ -31,6 +31,18 @@ class TapCorrector(private val lex: Lexicon) {
         return -c / (2 * s * s) + lmWeight * lex.prior(entry.index, context)
     }
 
+    /** How well the taps fit [letters] themselves (0 is dead center on every key), in nats. */
+    fun tapScore(letters: String, xs: FloatArray, ysIn: FloatArray, geo: KeyGeometry): Float {
+        val ys = geo.onRow(ysIn)
+        var c = 0f
+        for (i in xs.indices) {
+            val d = geo.dist(letters[i] - 'a', xs[i], ys[i])
+            c += d * d
+        }
+        val s = sigmaFor(geo)
+        return -c / (2 * s * s)
+    }
+
     private fun sigmaFor(geo: KeyGeometry) = if (geo.rowY != null) rowSigma else sigma
 
     /** The best words for these taps; [context]: see [Lexicon.prior]. */

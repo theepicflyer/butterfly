@@ -1,6 +1,14 @@
 package io.github.theepicflyer.butterfly.ime
 
 import android.app.Activity
+import android.app.PendingIntent
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.Bundle
 import android.os.Looper
 import android.text.InputType
 import android.text.TextUtils
@@ -15,6 +23,8 @@ import android.view.inputmethod.InputConnectionWrapper
 import android.view.inputmethod.SurroundingText
 import android.widget.EditText
 import android.widget.LinearLayout
+import androidx.autofill.inline.Renderer
+import androidx.autofill.inline.v1.InlineSuggestionUi
 import io.github.theepicflyer.butterfly.BuildConfig
 import io.github.theepicflyer.butterfly.decoder.GestureSimulator
 import io.github.theepicflyer.butterfly.decoder.KeyGeometry
@@ -695,6 +705,37 @@ class EditingTest {
         assertEquals("Helko", text)
         ime.onKey(Codes.SPACE)
         assertEquals("Helko ", text)
+        // Set off by punctuation or a new line.
+        for (c in listOf('.', '?')) {
+            Core.forgetLearned(ime) // "helko" is on probation
+            setField("")
+            tap("helko")
+            key(c)
+            assertEquals("Hello$c", text)
+            ime.onKey(Codes.DELETE)
+            assertEquals("Helko", text)
+            key(c)
+            assertEquals("Helko$c", text)
+            ime.onKey(Codes.DELETE)
+            assertEquals("only right after the correction", "Helko", text)
+        }
+        Core.forgetLearned(ime)
+        setField("")
+        tap("helko")
+        ime.onKey(Codes.ENTER)
+        assertEquals("Hello\n", text)
+        ime.onKey(Codes.DELETE)
+        assertEquals("Helko", text)
+        // Something typed since: delete just deletes.
+        Core.forgetLearned(ime)
+        setField("")
+        tap("helko")
+        key('.')
+        key(')')
+        ime.onKey(Codes.DELETE)
+        ime.onKey(Codes.DELETE)
+        assertEquals("Hello", text)
+        Core.forgetLearned(ime)
     }
 
     /** Puts [s] in the field with the cursor at the end, as if the user had tapped there. */
@@ -1054,12 +1095,357 @@ class EditingTest {
         shot(45)
     }
 
+    private fun passTime(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(ms))
+
     @Test
     fun doubleSpaceMakesAPeriod() {
+        passTime(3_600_000) // a phone that has been on for a while, not a clock near zero
         tap("hi")
         ime.onKey(Codes.SPACE)
+        passTime(150)
         ime.onKey(Codes.SPACE)
         assertEquals("Hi. ", text)
+        swipe("there")
+        ime.onKey(Codes.SPACE)
+        passTime(150)
+        ime.onKey(Codes.SPACE)
+        assertEquals("Hi. There. ", text)
+        tap("ok")
+        ime.onKey(Codes.SPACE)
+        passTime(2000)
+        ime.onKey(Codes.SPACE)
+        assertEquals("two slow spaces stay two spaces", "Hi. There. Ok  ", text)
+    }
+
+    /** Starts over in an empty field of [type], whose editor knows its type too. */
+    private fun openField(type: Int) {
+        edit.inputType = type
+        val info = EditorInfo()
+        ime.ic = edit.onCreateInputConnection(info)
+        info.inputType = type
+        ime.info = info
+        setField("")
+    }
+
+    @Test
+    fun twoSpacesStayTwoSpacesInPasswordsAndAddresses() {
+        for (variation in listOf(
+            InputType.TYPE_TEXT_VARIATION_PASSWORD, InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
+            InputType.TYPE_TEXT_VARIATION_URI, InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
+        )) {
+            openField(InputType.TYPE_CLASS_TEXT or variation)
+            passTime(3_600_000)
+            tap("ab")
+            ime.onKey(Codes.SPACE)
+            passTime(150)
+            ime.onKey(Codes.SPACE)
+            tap("c")
+            assertEquals("variation $variation", "ab  c", text)
+        }
+    }
+
+    @Test
+    fun swipedAddressesHaveNoSpaces() {
+        for (variation in listOf(InputType.TYPE_TEXT_VARIATION_URI, InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS)) {
+            openField(InputType.TYPE_CLASS_TEXT or variation)
+            swipe("happy")
+            key('.')
+            swipe("garden")
+            ime.onText("@") // held
+            swipe("example")
+            key('.')
+            swipe("com")
+            assertEquals("variation $variation", "happy.garden@example.com", text)
+        }
+    }
+
+    @Test
+    fun straightQuotesOpenAndClose() {
+        swipe("they")
+        swipe("said")
+        key('"')
+        swipe("hello")
+        key('"')
+        swipe("then")
+        swipe("left")
+        assertEquals("They said \"hello\" then left", text)
+        setField("")
+        key('"')
+        swipe("hello")
+        key(',')
+        key('"')
+        swipe("they")
+        swipe("said")
+        assertEquals("\"Hello,\" they said", text)
+        // An apostrophe inside or after a word still joins it.
+        setField("the dogs")
+        key('\'')
+        swipe("house")
+        assertEquals("the dogs' house", text)
+    }
+
+    /** Types [word] after "see " and keeps it, undoing an autocorrection. True if there was one. */
+    private fun typeAndKeep(word: String): Boolean {
+        setField("see ")
+        tap(word)
+        ime.onKey(Codes.SPACE)
+        val corrected = text != "see $word "
+        if (corrected) {
+            ime.onKey(Codes.DELETE)
+            ime.onKey(Codes.SPACE)
+        }
+        assertEquals("see $word ", text)
+        return corrected
+    }
+
+    @Test
+    fun aForgottenWordCanBeLearnedAgain() {
+        Core.forgetLearned(ime)
+        try {
+            for (forget in listOf({ Core.forget("ruan") }, { Core.forgetLearned(ime) })) {
+                assertTrue("not a word yet", typeAndKeep("ruan"))
+                assertFalse("on probation", typeAndKeep("ruan"))
+                assertFalse("learned", typeAndKeep("ruan"))
+                assertFalse(Core.lexicon.find("ruan")!!.blocked)
+                forget()
+                assertTrue(Core.lexicon.find("ruan")!!.blocked)
+            }
+            assertTrue("forgotten", typeAndKeep("ruan"))
+        } finally {
+            Core.forgetLearned(ime)
+        }
+    }
+
+    @Test
+    fun aWordTypedOnceIsOnProbation() {
+        Core.forgetLearned(ime)
+        try {
+            assertTrue(typeAndKeep("ruan"))
+            assertTrue(Core.onProbation("Ruan"))
+            assertEquals("not a word yet", null, Core.lexicon.find("ruan")?.takeIf { !it.blocked })
+            setField("see ")
+            tap("rua")
+            assertFalse("not offered yet", "ruan" in shown())
+
+            // Not used again in time: it starts over, corrected again.
+            val now = System.currentTimeMillis()
+            Core.clock = { now + Core.PROBATION_MS + 60_000 }
+            assertFalse(Core.onProbation("ruan"))
+            assertTrue(typeAndKeep("ruan"))
+            assertEquals(null, Core.lexicon.find("ruan")?.takeIf { !it.blocked })
+
+            // Used again in time: learned.
+            Core.clock = { now + 2 * Core.PROBATION_MS }
+            assertFalse(typeAndKeep("ruan"))
+            assertFalse(Core.lexicon.find("ruan")!!.blocked)
+        } finally {
+            Core.clock = System::currentTimeMillis
+            Core.forgetLearned(ime)
+        }
+    }
+
+    @Test
+    fun goingBackToFixAWordEndsItsProbation() {
+        Core.forgetLearned(ime)
+        try {
+            typeAndKeep("helko")
+            assertTrue(Core.onProbation("helko"))
+            repeat(3) { ime.onKey(Codes.DELETE) } // the space, o, k
+            tap("lo")
+            ime.onKey(Codes.SPACE)
+            assertEquals("see hello ", text)
+            assertFalse(Core.onProbation("helko"))
+            // By a pick for the word at the cursor.
+            typeAndKeep("helko")
+            assertTrue(Core.onProbation("helko"))
+            tapTextAt(7)
+            ime.onSuggestionPicked("hello")
+            assertEquals("see hello ", text)
+            assertFalse(Core.onProbation("helko"))
+        } finally {
+            Core.forgetLearned(ime)
+        }
+    }
+
+    @Test
+    fun swappedMissingAndExtraLettersAreFixed() {
+        for ((typed, word) in listOf("becuase" to "because", "tonigt" to "tonight", "somethimng" to "something", "teh" to "the")) {
+            setField("ok ")
+            tap(typed)
+            assertEquals(typed, word, child<SuggestionStrip>().bestShown())
+            ime.onKey(Codes.SPACE)
+            assertEquals("ok $word ", text)
+            ime.onKey(Codes.DELETE)
+            assertEquals("ok $typed", text)
+        }
+        setField("ok ")
+        tap("tomorr")
+        assertTrue("${shown()}", "tomorrow" in shown().take(4))
+        Core.forgetLearned(ime)
+    }
+
+    private fun copy(text: String, at: Long = System.currentTimeMillis(), mime: String = "text/plain") {
+        val clip = ClipData(ClipDescription("", arrayOf(mime)), ClipData.Item(text))
+        ime.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+        ClipDescription::class.java.getMethod("setTimestamp", Long::class.java).invoke(clip.description, at)
+        shadowOf(Looper.getMainLooper()).idle()
+        setField(this.text)
+    }
+
+    @Test
+    fun pasteButtonForSomethingJustCopied() {
+        val strip = child<SuggestionStrip>()
+        assertFalse(strip.paste)
+        copy("https://example.com")
+        assertTrue(strip.paste)
+        tap("see")
+        assertFalse("not while a word is typed", strip.paste)
+        ime.onKey(Codes.SPACE)
+        assertTrue(strip.paste)
+        val words = shown()
+        ime.onPaste()
+        assertEquals("See https://example.com", text)
+        assertFalse("only once", strip.paste)
+        assertTrue("$words", words.isNotEmpty()) // next words, beside the button
+
+        // After a swiped word, whose space is still owed.
+        setField("")
+        copy("Block 12")
+        swipe("at")
+        assertFalse(strip.paste)
+        ime.onSuggestionPicked(shown().first())
+        val word = text
+        assertTrue(strip.paste)
+        ime.onPaste()
+        assertEquals("$word Block 12", text)
+
+        // Flicked away; old; not text.
+        copy("again")
+        assertTrue(strip.paste)
+        ime.onPasteDismissed()
+        assertFalse(strip.paste)
+        copy("old", at = System.currentTimeMillis() - ButterflyIME.PASTE_MS - 1000)
+        assertFalse(strip.paste)
+        copy("a picture", mime = "image/png")
+        assertFalse(strip.paste)
+        // Passwords are pasted too.
+        openField(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        copy("secret")
+        assertTrue(strip.paste)
+        ime.onPaste()
+        assertEquals("secret", text)
+    }
+
+    /** A password manager's chips, drawn here by the library the system draws them with. */
+    private fun chips(vararg names: Pair<String, String?>): List<View> {
+        val extras = Renderer.getSupportedInlineUiVersionsAsBundle()
+        val request = ime.onCreateInlineSuggestionsRequest(extras)!!
+        val spec = request.inlinePresentationSpecs.single()
+        assertEquals(spec.minSize.height, spec.maxSize.height)
+        val style = AutofillChips.style(ime, KeyboardTheme.from(ime, Privacy.PASSWORD))
+        val intent = PendingIntent.getActivity(ime, 0, Intent(), PendingIntent.FLAG_IMMUTABLE)
+        return names.map { (title, subtitle) ->
+            val content = InlineSuggestionUi.newContentBuilder(intent).setTitle(title)
+            subtitle?.let { content.setSubtitle(it) }
+            InlineSuggestionUi.render(ime, content.build(), style).apply {
+                layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, spec.maxSize.height)
+            }
+        }
+    }
+
+    private fun draw(name: String) {
+        relayout()
+        val bmp = Bitmap.createBitmap(frame.width, frame.height, Bitmap.Config.ARGB_8888)
+        frame.draw(Canvas(bmp))
+        File(File("build/screenshots").apply { mkdirs() }, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) // real drawing, as in KeyboardViewTest
+    fun passwordManagerChipsCoverTheWords() {
+        val row = (frame as ViewGroup).getChildAt(1) as AutofillChips
+        assertEquals(View.GONE, row.visibility)
+        assertEquals("no style it knows", null, ime.onCreateInlineSuggestionsRequest(Bundle()))
+
+        openField(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        ime.showChips(chips("kopi@example.com" to "••••••••", "teh.peng" to null, "Passwords" to null))
+        relayout()
+        assertEquals(View.VISIBLE, row.visibility)
+        // Over the bar, and on the halves rather than the empty middle.
+        val strip = child<SuggestionStrip>()
+        assertEquals(root.top + strip.top, row.top)
+        assertEquals(strip.height, row.height)
+        val gap = keyboard.centerGap!!
+        val holder = row.getChildAt(0) as ViewGroup
+        val spans = (0 until holder.childCount).map { holder.getChildAt(it) }.map { row.left + it.left to row.left + it.right }
+        assertEquals(3, spans.size)
+        for ((a, b) in spans) assertTrue("$spans $gap", b > a && (b <= gap.first || a >= gap.second - 1))
+        draw("keyboard-unfolded-autofill")
+        // Still there while a password is typed: there are no words to cover.
+        key('x')
+        assertEquals(View.VISIBLE, row.visibility)
+        ime.showChips(emptyList())
+        assertEquals(View.GONE, row.visibility)
+
+        // Elsewhere they make way for words once something is typed.
+        openField(InputType.TYPE_CLASS_TEXT)
+        ime.showChips(chips("Block 12" to "Home"))
+        assertEquals(View.VISIBLE, row.visibility)
+        tap("he")
+        assertEquals(View.GONE, row.visibility)
+        assertTrue(shown().isNotEmpty())
+        // Not over the emoji, and gone with the field.
+        openField(InputType.TYPE_CLASS_TEXT)
+        assertEquals(View.VISIBLE, row.visibility)
+        ime.onKey(Codes.EMOJI)
+        assertEquals(View.GONE, row.visibility)
+        ime.onEmojiKey(Codes.LETTERS)
+        assertEquals(View.VISIBLE, row.visibility)
+        ime.onFinishInput()
+        assertEquals(View.GONE, row.visibility)
+        assertTrue(row.isEmpty)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) // real drawing, as in KeyboardViewTest
+    fun chipsLeaveRoomForThePasteButton() {
+        val row = (frame as ViewGroup).getChildAt(1) as AutofillChips
+        for ((w, name) in listOf(2076 to "unfolded", 1080 to "folded")) {
+            width = w
+            relayout()
+            openField(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+            copy("secret")
+            ime.showChips(chips("kopi@example.com" to "••••••••", "teh.peng" to null, "Passwords" to null))
+            relayout()
+            val strip = child<SuggestionStrip>()
+            assertTrue(strip.paste)
+            assertEquals(strip.room().first.toInt(), row.left)
+            assertTrue(row.left > strip.width / 8)
+            draw("keyboard-$name-autofill-paste")
+            ime.showChips(emptyList())
+        }
+    }
+
+    @Test
+    fun offensiveWordsAreKeptWhenTypedButNotOffered() {
+        for (w in listOf("shit", "fuck", "bitch", "dick", "cum")) {
+            setField("oh ")
+            tap(w.dropLast(1))
+            assertFalse(w, w in shown())
+            tap(w.takeLast(1))
+            ime.onKey(Codes.SPACE)
+            assertEquals("oh $w ", text)
+        }
+        setField("oh ")
+        swipe("duck")
+        assertFalse("fuck" in shown())
+        // A word the user removed is not taken for a word, as before.
+        Core.forget("shot")
+        try {
+            assertEquals(null, Core.realWord("shot"))
+        } finally {
+            Core.lexicon.find("shot")!!.apply { blocked = false; userBlocked = false }
+        }
     }
 
     @Test

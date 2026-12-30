@@ -284,7 +284,8 @@ class GestureDecoder(private val lex: Lexicon) {
             }
             results.add(Result(e, score))
         }
-        results.sortByDescending { it.score }
+        // Ties happen on one row, where different letters share a column: always the same order.
+        results.sortWith(compareByDescending<Result> { it.score }.thenBy { it.entry.letters })
         return if (results.size > maxResults) results.subList(0, maxResults).toList() else results
     }
 

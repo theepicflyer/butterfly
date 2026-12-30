@@ -12,6 +12,7 @@ import io.github.theepicflyer.butterfly.decoder.NextWords
 import io.github.theepicflyer.butterfly.decoder.Respeller
 import io.github.theepicflyer.butterfly.decoder.TapCorrector
 import io.github.theepicflyer.butterfly.decoder.TouchOffsets
+import io.github.theepicflyer.butterfly.decoder.TypoFixer
 import java.io.File
 import java.util.concurrent.Executors
 
@@ -110,11 +111,15 @@ object Core {
     /** Prior for a word the user taught the keyboard (about zipf 3.2, a fairly common word). */
     private const val NEW_WORD_PRIOR = 3.2f * Lexicon.LN10
 
+    /** How long a word typed once waits for its second use. */
+    const val PROBATION_MS = 6 * 3_600_000L
+
     val lexicon = Lexicon()
     val decoder = GestureDecoder(lexicon)
     val corrector = TapCorrector(lexicon)
     val nextWords = NextWords(lexicon)
     val respeller = Respeller(lexicon)
+    val typoFixer = TypoFixer(lexicon, corrector, respeller)
 
     /** Where the user's thumbs land on the keys, learned from kept swipes (main thread only, once [ready]). */
     val touchOffsets = TouchOffsets()
@@ -131,8 +136,17 @@ object Core {
     private var pairsFile: File? = null
     private var offsetsFile: File? = null
 
-    /** Unknown typed words seen once; learned on the second use. Key: lowercase. */
-    private val pending = HashMap<String, Pair<String, Int>>()
+    /**
+     * Unknown words typed and kept once: on probation until a second use within
+     * [PROBATION_MS] teaches them ([learn]), or the time is up. Key: lowercase.
+     */
+    private val probation = HashMap<String, Probation>()
+
+    /** [word] as typed, at [time]. */
+    private class Probation(val word: String, val time: Long)
+
+    /** The time, for tests to change. */
+    internal var clock: () -> Long = System::currentTimeMillis
 
     /** Times a word was typed with a deliberate capital (lowercase key). */
     private val capVotes = HashMap<String, Int>()
@@ -193,8 +207,9 @@ object Core {
     }
 
     /**
-     * Records that [word] was committed. Known words get a frequency boost; unknown words typed
-     * letter by letter are learned the second time they are used.
+     * Records that [word] was committed. Known words get a frequency boost. An unknown word typed
+     * letter by letter goes on probation: once may be a mistake. A second use within
+     * [PROBATION_MS] teaches it.
      *
      * @param typed the word was tapped out (not swiped or corrected)
      * @param userCapitalized the first letter was capitalized with the shift key mid-sentence
@@ -206,7 +221,8 @@ object Core {
         val letters = Lexicon.lettersOf(w) ?: return
         val lower = w.lowercase()
         val e = lexicon.find(w)
-        if (e != null) {
+        // A forgotten word (still in the lexicon, hidden) is new again: two uses bring it back.
+        if (e != null && !isForgotten(e)) {
             if (e.userBlocked) return
             e.userCount = minOf(e.userCount + 1, 10_000)
             if (userCapitalized && e.display == lower && w.length > 1 && w.substring(1) == lower.substring(1)) {
@@ -231,15 +247,45 @@ object Core {
             return
         }
         if (!typed || letters.length < 2) return
-        val count = (pending[lower]?.second ?: 0) + 1
-        if (count >= 2) {
-            pending.remove(lower)
-            lexicon.add(w, NEW_WORD_PRIOR, learned = true)?.userCount = 2
+        if (onProbation(w)) {
+            probation.remove(lower)
+            lexicon.add(w, NEW_WORD_PRIOR, learned = true)?.let {
+                it.display = w
+                it.baseDisplay = w
+                it.blocked = false
+                it.userCount = 2
+            }
         } else {
-            pending[lower] = w to count
+            probation[lower] = Probation(w, clock())
         }
         dirty = true
     }
+
+    /**
+     * Whether unknown [word] was typed and kept lately: autocorrection leaves it alone then, so
+     * the second use that teaches it can happen. It isn't offered or swiped until it is learned.
+     */
+    fun onProbation(word: String): Boolean = probation[word.lowercase()]?.let(::current) == true
+
+    private fun current(p: Probation) = clock() - p.time <= PROBATION_MS
+
+    /** The user went back and changed [word]: it was a mistake, not a new word. */
+    fun endProbation(word: String) {
+        if (probation.remove(word.lowercase()) != null) dirty = true
+    }
+
+    /**
+     * A learned word that was forgotten ([forget], [forgetLearned]): entries can't be removed, so
+     * it stays in the lexicon, hidden, with no uses.
+     */
+    private fun isForgotten(e: Lexicon.Entry) = e.learned && e.blocked && !e.userBlocked && e.userCount == 0
+
+    /**
+     * [word]'s entry if autocorrection should take it for a real word: also an offensive one, which
+     * is only kept from being offered, but not one the user removed or that was forgotten.
+     */
+    fun realWord(word: String): Lexicon.Entry? =
+        lexicon.find(word)?.takeIf { !it.blocked || (!it.userBlocked && !isForgotten(it)) }
 
     /** Records that [next] was typed right after [prev] in the same sentence. */
     fun learnPair(prev: String, next: String) {
@@ -295,7 +341,7 @@ object Core {
         val file = userFile ?: File(context.applicationContext.filesDir, USER_FILE)
         val pairs = pairsFile ?: File(context.applicationContext.filesDir, PAIRS_FILE)
         val offsets = offsetsFile ?: File(context.applicationContext.filesDir, OFFSETS_FILE)
-        pending.clear()
+        probation.clear()
         capVotes.clear()
         lowerVotes.clear()
         if (ready) {
@@ -333,7 +379,7 @@ object Core {
         for (i in 0 until lexicon.size) {
             val e = lexicon[i]
             val capitalized = !e.learned && e.display != e.baseDisplay
-            if (e.learned && e.blocked && !e.userBlocked && e.userCount == 0) continue // forgotten
+            if (isForgotten(e)) continue
             if (e.userCount == 0 && !e.learned && !e.userBlocked && !capitalized) continue
             val flags = buildString {
                 if (e.learned) append('L')
@@ -342,7 +388,7 @@ object Core {
             }
             sb.append(e.display).append('\t').append(e.userCount).append('\t').append(flags).append('\n')
         }
-        for ((_, p) in pending) sb.append(p.first).append('\t').append(p.second).append("\tP\n")
+        for (p in probation.values) if (current(p)) sb.append(p.word).append("\t1\tP\t").append(p.time).append('\n')
         val pairs = StringBuilder()
         for ((a, b, n) in nextWords.learnedPairs()) pairs.append(a).append('\t').append(b).append('\t').append(n).append('\n')
         dirty = false
@@ -399,7 +445,8 @@ object Core {
                 val count = parts[1].toIntOrNull() ?: 0
                 val flags = parts[2]
                 if ('P' in flags) {
-                    pending[word.lowercase()] = word to count
+                    // Before 0.20 there was no time.
+                    probation[word.lowercase()] = Probation(word, parts.getOrNull(3)?.toLongOrNull() ?: clock())
                     return@forEachLine
                 }
                 val e = if ('L' in flags) lexicon.add(word, NEW_WORD_PRIOR, learned = true) else lexicon.find(word)

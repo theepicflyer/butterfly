@@ -83,8 +83,8 @@ android {
         applicationId = "io.github.theepicflyer.butterfly"
         minSdk = 29
         targetSdk = 36
-        versionCode = 39
-        versionName = "0.19.1"
+        versionCode = 41
+        versionName = "0.20.0"
 
         // The model runtime is the only native code: 64-bit ARM, every phone since about 2015.
         ndk { abiFilters += "arm64-v8a" }
@@ -111,8 +111,8 @@ android {
     }
 
     signingConfigs {
-        // A fixed, checked-in key so every build (local or CI) can update the installed app.
-        // It is a development key, not a secret.
+        // A fixed, checked-in key, not a secret. tools/sign_apk.sh signs again with the private
+        // key, once there is one.
         create("shared") {
             storeFile = rootProject.file("keystore/debug.keystore")
             storePassword = "android"
@@ -166,6 +166,8 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.activity:activity-compose:1.12.4")
+    // How password managers' suggestions look in the keyboard's bar.
+    implementation("androidx.autofill:autofill:1.3.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.18.1")
