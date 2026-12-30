@@ -112,7 +112,7 @@ object Core {
     private const val NEW_WORD_PRIOR = 3.2f * Lexicon.LN10
 
     /** How long a word typed once waits for its second use. */
-    const val PROBATION_DAYS = 14
+    const val PROBATION_MS = 6 * 3_600_000L
 
     val lexicon = Lexicon()
     val decoder = GestureDecoder(lexicon)
@@ -138,16 +138,15 @@ object Core {
 
     /**
      * Unknown words typed and kept once: on probation until a second use within
-     * [PROBATION_DAYS] teaches them ([learn]), or the time is up. Key: lowercase.
+     * [PROBATION_MS] teaches them ([learn]), or the time is up. Key: lowercase.
      */
     private val probation = HashMap<String, Probation>()
 
-    /** [word] as typed, last on [day] (days since 1970). */
-    private class Probation(val word: String, val day: Long)
+    /** [word] as typed, at [time]. */
+    private class Probation(val word: String, val time: Long)
 
     /** The time, for tests to change. */
     internal var clock: () -> Long = System::currentTimeMillis
-    private fun today() = clock() / 86_400_000L
 
     /** Times a word was typed with a deliberate capital (lowercase key). */
     private val capVotes = HashMap<String, Int>()
@@ -210,7 +209,7 @@ object Core {
     /**
      * Records that [word] was committed. Known words get a frequency boost. An unknown word typed
      * letter by letter goes on probation: once may be a mistake. A second use within
-     * [PROBATION_DAYS] days teaches it.
+     * [PROBATION_MS] teaches it.
      *
      * @param typed the word was tapped out (not swiped or corrected)
      * @param userCapitalized the first letter was capitalized with the shift key mid-sentence
@@ -257,7 +256,7 @@ object Core {
                 it.userCount = 2
             }
         } else {
-            probation[lower] = Probation(w, today())
+            probation[lower] = Probation(w, clock())
         }
         dirty = true
     }
@@ -268,7 +267,7 @@ object Core {
      */
     fun onProbation(word: String): Boolean = probation[word.lowercase()]?.let(::current) == true
 
-    private fun current(p: Probation) = today() - p.day <= PROBATION_DAYS
+    private fun current(p: Probation) = clock() - p.time <= PROBATION_MS
 
     /** The user went back and changed [word]: it was a mistake, not a new word. */
     fun endProbation(word: String) {
@@ -389,7 +388,7 @@ object Core {
             }
             sb.append(e.display).append('\t').append(e.userCount).append('\t').append(flags).append('\n')
         }
-        for (p in probation.values) if (current(p)) sb.append(p.word).append("\t1\tP\t").append(p.day).append('\n')
+        for (p in probation.values) if (current(p)) sb.append(p.word).append("\t1\tP\t").append(p.time).append('\n')
         val pairs = StringBuilder()
         for ((a, b, n) in nextWords.learnedPairs()) pairs.append(a).append('\t').append(b).append('\t').append(n).append('\n')
         dirty = false
@@ -446,8 +445,8 @@ object Core {
                 val count = parts[1].toIntOrNull() ?: 0
                 val flags = parts[2]
                 if ('P' in flags) {
-                    // Before 0.20 there was no day.
-                    probation[word.lowercase()] = Probation(word, parts.getOrNull(3)?.toLongOrNull() ?: today())
+                    // Before 0.20 there was no time.
+                    probation[word.lowercase()] = Probation(word, parts.getOrNull(3)?.toLongOrNull() ?: clock())
                     return@forEachLine
                 }
                 val e = if ('L' in flags) lexicon.add(word, NEW_WORD_PRIOR, learned = true) else lexicon.find(word)

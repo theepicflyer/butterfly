@@ -1229,13 +1229,13 @@ class EditingTest {
 
             // Not used again in time: it starts over, corrected again.
             val now = System.currentTimeMillis()
-            Core.clock = { now + (Core.PROBATION_DAYS + 1) * 86_400_000L }
+            Core.clock = { now + Core.PROBATION_MS + 60_000 }
             assertFalse(Core.onProbation("ruan"))
             assertTrue(typeAndKeep("ruan"))
             assertEquals(null, Core.lexicon.find("ruan")?.takeIf { !it.blocked })
 
             // Used again in time: learned.
-            Core.clock = { now + (2 * Core.PROBATION_DAYS) * 86_400_000L }
+            Core.clock = { now + 2 * Core.PROBATION_MS }
             assertFalse(typeAndKeep("ruan"))
             assertFalse(Core.lexicon.find("ruan")!!.blocked)
         } finally {
