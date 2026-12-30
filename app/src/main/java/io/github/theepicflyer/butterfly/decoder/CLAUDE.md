@@ -72,10 +72,12 @@ Simulated noisy swipes (`DecoderAccuracyTest`), without the language model:
 | Two thumbs, split, common words | 93% | 98% |
 | Two thumbs, split, random words from the top 10k | 86% | 96% |
 | One finger, full layout, common words | 88% | 96% |
-| One row, two thumbs, split, common words | 79% | 90% |
+| One row, two thumbs, split, common words | 76% | 88% |
 | One row, two thumbs, split, random words from the top 10k | 53% | 77% |
-| One row, one finger, folded, common words | 66% | 82% |
-| One row, two thumbs, folded, common words | 79% | 89% |
+| One row, one finger, folded, common words | 68% | 83% |
+| One row, two thumbs, folded, common words | 73% | 88% |
+
+One-row numbers rest on 400 words each, so they move by 2 to 4 points when the dictionary changes which words are drawn. To judge a dictionary change, decode the same swipes with both: the 343 words added in 0.20 changed no top word in 6,000 swipes.
 
 Tapped words on one row are corrected right 97% of the time in simulation (taps aimed within 0.2 key widths). Decoding takes about 3 ms per word on a desktop JVM, two to three times that on one row. Real recordings: see `RecordedSwipesTest` above; with the model, `lm/CLAUDE.md`.
 
