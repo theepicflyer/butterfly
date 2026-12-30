@@ -21,6 +21,7 @@ import kotlin.math.roundToInt
  * label when there are no suggestions). On the right, always, a button switches the letters
  * between one row and all rows ([compact]); with nothing to show, a gear next to it opens
  * settings. The space at each end is always kept free, so the slots never shift. With the
+ * paste button takes the leftmost slot while something was just copied ([paste]). With the
  * letters in one row, the keyboard may put shift and delete in the bar, inside those ends
  * ([barZones]): the keyboard draws them, and the bar hands their touches over ([onBarTouch]).
  */
@@ -37,6 +38,10 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
 
         /** The one-row / all-rows button was tapped. */
         fun onToggleCompact() {}
+
+        /** The paste button was tapped, or flicked up off the bar. */
+        fun onPaste() {}
+        fun onPasteDismissed() {}
     }
 
     var theme = KeyboardTheme.from(context)
@@ -61,6 +66,17 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
     var barZones: List<Pair<Float, Float>> = emptyList()
         set(value) { if (field != value) { field = value; layoutSlots(); invalidate() } }
 
+    /** A paste button in the leftmost slot; words fill the rest. */
+    var paste = false
+        set(value) { if (field != value) { field = value; layoutSlots(); invalidate() } }
+
+    /** Something else covers [room]: the words and the settings button aren't drawn. */
+    var covered = false
+        set(value) { if (field != value) { field = value; invalidate() } }
+
+    /** [room] or [gap] changed. */
+    var onRoomChanged: (() -> Unit)? = null
+
     /** Gets every touch that starts on one of [barZones], until its last finger lifts. */
     var onBarTouch: ((MotionEvent) -> Unit)? = null
     private var passing = false
@@ -83,6 +99,7 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
     }
     private val wordFont = KeyFont.get(context, 500, 18)
     private val bestFont = KeyFont.get(context, 650, 18)
+    private val pasteIcon = KeyIcon(context, R.drawable.key_paste)
     private val settingsIcon = KeyIcon(context, R.drawable.key_settings)
     private val oneRowIcon = KeyIcon(context, R.drawable.key_one_row)
     private val allRowsIcon = KeyIcon(context, R.drawable.key_all_rows)
@@ -129,7 +146,7 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
         val right = slotsRight()
         val g = gap
         val bounds = ArrayList<Pair<Float, Float>>()
-        val order: List<Int> // slot indices, best word first
+        var order: List<Int> // slot indices, best word first
         if (g != null && g.first > left && g.second < right) {
             // Over each half: two slots if there is room, else one.
             val perSide = if (minOf(g.first - left, right - g.second) / density >= 180f) 2 else 1
@@ -149,13 +166,20 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
                 for (d in 1..mid) { add(mid - d); add(mid + d) }
             }
         }
+        if (paste) order = order - 0
         slotL = FloatArray(bounds.size) { bounds[it].first }
         slotR = FloatArray(bounds.size) { bounds[it].second }
         val arr = arrayOfNulls<String>(bounds.size)
-        for ((i, w) in words.take(bounds.size).withIndex()) arr[order[i]] = w
+        for ((i, w) in words.take(order.size).withIndex()) arr[order[i]] = w
         slots = arr
         bestSlot = order[0]
+        onRoomChanged?.invoke()
     }
+
+    /** Where words can go (x from, x to), right of the paste button if there is one. */
+    internal fun room(): Pair<Float, Float> = (if (paste && slotR.isNotEmpty()) slotR[0] else slotsLeft()) to slotsRight()
+
+    internal val hasWords: Boolean get() = words.isNotEmpty()
 
     private fun slotAt(x: Float): Int {
         for (i in slots.indices) if (x >= slotL[i] && x < slotR[i]) return i
@@ -194,11 +218,13 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
             iconPaint.color = theme.recordDot
             canvas.drawCircle(left / 2, h / 2, h * 0.14f, iconPaint)
         }
+        if (paste) drawPaste(canvas, h)
+        if (covered) return
         if (words.isEmpty()) {
             indicator?.let {
                 labelPaint.color = theme.textDim
                 labelPaint.textSize = h * 0.34f
-                val x = slotsLeft() + if (slotsLeft() > left) 8 * density else 0f
+                val x = if (paste) slotR[0] + 8 * density else slotsLeft() + if (slotsLeft() > left) 8 * density else 0f
                 canvas.drawText(it, x, h / 2 - (labelPaint.descent() + labelPaint.ascent()) / 2, labelPaint)
             }
             settingsIcon.draw(canvas, slotsRight() - h * 0.5f, h / 2, h * 0.5f, theme.textDim)
@@ -222,8 +248,27 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
             paint.typeface = if (best) bestFont else wordFont
             val text = TextUtils.ellipsize(w, paint, slotW - 12 * density, TextUtils.TruncateAt.END).toString()
             canvas.drawText(text, x + slotW / 2, h / 2 - (paint.descent() + paint.ascent()) / 2, paint)
-            if (i > 0 && slotR[i - 1] == x) canvas.drawLine(x, h * 0.25f, x, h * 0.75f, divider)
+            if (i > 0 && slotR[i - 1] == x && !(paste && i == 1)) canvas.drawLine(x, h * 0.25f, x, h * 0.75f, divider)
         }
+    }
+
+    /** The paste button: a pill with an icon, so it doesn't read as a word. */
+    private fun drawPaste(canvas: Canvas, h: Float) {
+        val label = "Paste"
+        val icon = h * 0.42f
+        val armed = flicking && pressedSlot == PASTE
+        labelPaint.textSize = h * 0.36f
+        labelPaint.color = if (armed) theme.textDim else theme.text
+        labelPaint.isStrikeThruText = armed
+        val textW = labelPaint.measureText(label)
+        val w = minOf(icon + textW + h * 0.75f, slotR[0] - slotL[0] - 8 * density)
+        val x = (slotL[0] + slotR[0] - w) / 2
+        fill.color = if (pressedSlot == PASTE) theme.keyPressed else theme.key
+        canvas.drawRoundRect(x, h * 0.14f, x + w, h * 0.86f, h * 0.36f, h * 0.36f, fill)
+        val start = x + (w - icon - h * 0.12f - textW) / 2
+        pasteIcon.draw(canvas, start + icon / 2, h / 2, icon, labelPaint.color)
+        canvas.drawText(label, start + icon + h * 0.12f, h / 2 - (labelPaint.descent() + labelPaint.ascent()) / 2, labelPaint)
+        labelPaint.isStrikeThruText = false
     }
 
     private val longPress = Runnable {
@@ -251,6 +296,8 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
                 flicking = false
                 if (e.x >= width - iconW()) {
                     pressedSlot = TOGGLE
+                } else if (paste && slotAt(e.x) == 0) {
+                    pressedSlot = PASTE
                 } else if (words.isEmpty()) {
                     pressedSlot = if (e.x > slotsRight() - height && e.x < slotsRight()) SETTINGS else -1
                 } else {
@@ -260,7 +307,7 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
                 invalidate()
             }
             MotionEvent.ACTION_MOVE -> {
-                if (pressedSlot >= 0 && !longFired) {
+                if ((pressedSlot >= 0 || pressedSlot == PASTE) && !longFired) {
                     val slop = 8 * density
                     if (!moved && (Math.abs(e.x - downX) > slop || Math.abs(e.y - downY) > slop)) {
                         moved = true
@@ -279,11 +326,13 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
                 pressedSlot = -1
                 if (flicking) {
                     flicking = false
+                    if (slot == PASTE) listener.onPasteDismissed()
                     slots.getOrNull(slot)?.let { listener.onSuggestionFlickedUp(it) }
                 } else if (!longFired) {
                     when (slot) {
                         SETTINGS -> listener.onOpenSettings()
                         TOGGLE -> listener.onToggleCompact()
+                        PASTE -> listener.onPaste()
                         else -> slots.getOrNull(slot)?.let { listener.onSuggestionPicked(it) }
                     }
                 }
@@ -308,5 +357,6 @@ class SuggestionStrip(context: Context, private val listener: Listener) : View(c
         const val FLICK_HEIGHTS = 1.2f
         private const val SETTINGS = -2
         private const val TOGGLE = -3
+        private const val PASTE = -4
     }
 }

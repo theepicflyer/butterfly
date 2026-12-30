@@ -1,31 +1,38 @@
 package io.github.theepicflyer.butterfly.ime
 
 import android.annotation.SuppressLint
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.inputmethodservice.InputMethodService
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.text.InputType
 import android.util.Log
+import android.util.Size
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.inputmethod.CorrectionInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
+import android.view.inputmethod.InlineSuggestionsRequest
+import android.view.inputmethod.InlineSuggestionsResponse
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.Toast
+import androidx.annotation.RequiresApi
 import io.github.theepicflyer.butterfly.R
 import io.github.theepicflyer.butterfly.SettingsActivity
 import io.github.theepicflyer.butterfly.decoder.KeyGeometry
@@ -135,6 +142,25 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         updateSuggestions()
     }
 
+    private var chips: AutofillChips? = null
+
+    /** Counts autofill responses, so chips arriving late for an older one are dropped. */
+    private var chipsAsked = 0
+
+    /** Something was typed in this field since it opened. */
+    private var fieldEdited = false
+
+    private val clipboard by lazy { getSystemService(ClipboardManager::class.java) }
+    private val clipChanged = ClipboardManager.OnPrimaryClipChangedListener {
+        readClip()
+        updateSuggestions()
+    }
+
+    /** When the text in the clipboard was copied (0 without text there), and the one already pasted or flicked away. */
+    private var clipTime = 0L
+    private var clipDone = 0L
+    private val pasteExpired = Runnable { updatePaste() }
+
     private var shift = SHIFT_OFF
     private var lastShiftTime = 0L
     private var autoCaps = false
@@ -158,6 +184,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         super.onCreate()
         prefs = Prefs(this)
         prefs.sp.registerOnSharedPreferenceChangeListener(this)
+        clipboard.addPrimaryClipChangedListener(clipChanged)
         Core.load(this) { updateSuggestions() }
         SwipeLog.init(this)
         CollectLog.init(this)
@@ -165,6 +192,8 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
 
     override fun onDestroy() {
         prefs.sp.unregisterOnSharedPreferenceChangeListener(this)
+        clipboard.removePrimaryClipChangedListener(clipChanged)
+        mainHandler.removeCallbacks(pasteExpired)
         Core.saveIfDirty()
         super.onDestroy()
     }
@@ -212,7 +241,10 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         root = layout
         applyPrefs()
         applyTheme()
-        return KeyboardFrame(this, kv, layout)
+        val ch = AutofillChips(this)
+        chips = ch
+        st.onRoomChanged = { updateChips() }
+        return KeyboardFrame(this, kv, st, ch, layout)
     }
 
     /**
@@ -310,10 +342,14 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         readField(info)
         applyTheme()
         resetWord()
-        if (!restarting) swipedAlternatives.clear()
+        if (!restarting) {
+            swipedAlternatives.clear()
+            fieldEdited = false
+        }
         cursorWord = null
         afterDelete = false
         cursorWordShown = null
+        readClip()
         phantomSpace = false
         undoAutocorrect = null
         shift = SHIFT_OFF
@@ -347,16 +383,32 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         super.onFinishInputView(finishingInput)
     }
 
+    override fun onFinishInput() {
+        showChips(emptyList())
+        super.onFinishInput()
+    }
+
+    private fun privacyOf(info: EditorInfo): Privacy {
+        val cls = info.inputType and InputType.TYPE_MASK_CLASS
+        val variation = info.inputType and InputType.TYPE_MASK_VARIATION
+        return when {
+            cls == InputType.TYPE_CLASS_TEXT && (
+                variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+                    variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+                    variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+                ) -> Privacy.PASSWORD
+            cls == InputType.TYPE_CLASS_NUMBER && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD -> Privacy.PASSWORD
+            (info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0 -> Privacy.INCOGNITO
+            else -> Privacy.NONE
+        }
+    }
+
     private fun readField(info: EditorInfo) {
         val type = info.inputType
         val cls = type and InputType.TYPE_MASK_CLASS
         val variation = type and InputType.TYPE_MASK_VARIATION
-        val password = cls == InputType.TYPE_CLASS_TEXT && (
-            variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
-                variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
-                variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
-            ) || cls == InputType.TYPE_CLASS_NUMBER &&
-            (type and InputType.TYPE_MASK_VARIATION) == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        privacy = privacyOf(info)
+        val password = privacy == Privacy.PASSWORD
         val text = cls == InputType.TYPE_CLASS_TEXT
         val noSuggest = (type and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0
         val urlOrEmail = variation == InputType.TYPE_TEXT_VARIATION_URI ||
@@ -372,11 +424,6 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         collecting = text && !password && CollectLog.phrase != null && info.packageName == packageName
         if (collecting) learnAllowed = false
         multiLine = text && (type and InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0
-        privacy = when {
-            password -> Privacy.PASSWORD
-            (info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0 -> Privacy.INCOGNITO
-            else -> Privacy.NONE
-        }
         // A multi-line field can still ask for an action (Google's search box is multi-line
         // with Search); it then wins over a new line. Plain multi-line EditTexts set
         // IME_FLAG_NO_ENTER_ACTION, so they keep the new line.
@@ -941,6 +988,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         ep.visibility = if (show) View.VISIBLE else View.GONE
         kv.visibility = if (show) View.GONE else View.VISIBLE
         st.visibility = if (show) View.GONE else View.VISIBLE
+        updateChips()
     }
 
     override fun onEmoji(text: String) {
@@ -1105,8 +1153,107 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         startActivity(Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
+    // ---- autofill ----
+
+    /** The system asks what chips to have the password manager's suggestions drawn as. */
+    @RequiresApi(Build.VERSION_CODES.R)
+    override fun onCreateInlineSuggestionsRequest(uiExtras: Bundle): InlineSuggestionsRequest? {
+        val info = currentInputEditorInfo ?: return null // may come before onStartInputView read it
+        return AutofillChips.request(this, KeyboardTheme.from(this, privacyOf(info)), uiExtras)
+    }
+
+    /** Comes for a new field, and again as what is typed narrows them down; empty: none (any more). */
+    @RequiresApi(Build.VERSION_CODES.R)
+    override fun onInlineSuggestionsResponse(response: InlineSuggestionsResponse): Boolean {
+        // Pinned ones (the password manager's own button) go last.
+        val offered = response.inlineSuggestions.sortedBy { it.info.isPinned }
+        if (offered.isEmpty()) {
+            showChips(emptyList())
+            return true
+        }
+        val asked = ++chipsAsked
+        val views = arrayOfNulls<View>(offered.size)
+        var left = offered.size
+        val size = Size(ViewGroup.LayoutParams.WRAP_CONTENT, AutofillChips.heightPx(this))
+        for ((i, s) in offered.withIndex()) {
+            s.inflate(this, size, mainExecutor) { view ->
+                views[i] = view // null if it couldn't be drawn
+                if (--left == 0 && asked == chipsAsked) showChips(views.filterNotNull())
+            }
+        }
+        return true
+    }
+
+    internal fun showChips(views: List<View>) {
+        chipsAsked++
+        chips?.setChips(views)
+        updateChips()
+    }
+
+    /** Chips cover the words until something is typed, then only while there are no words. */
+    private fun updateChips() {
+        val ch = chips ?: return
+        val st = strip ?: return
+        val show = !ch.isEmpty && st.visibility == View.VISIBLE && !(fieldEdited && st.hasWords)
+        st.covered = show
+        ch.visibility = if (show) View.VISIBLE else View.GONE
+        (ch.parent as? KeyboardFrame)?.placeChips()
+    }
+
+    // ---- clipboard ----
+
+    /**
+     * Notes whether there is text in the clipboard and since when. Only its description is read:
+     * the text itself isn't touched until the paste button is tapped ([onPaste]).
+     */
+    private fun readClip() {
+        val clip = try {
+            clipboard.primaryClipDescription
+        } catch (e: Exception) {
+            null
+        }
+        clipTime = if (clip?.hasMimeType("text/*") == true) clip.timestamp else 0
+    }
+
+    /** Shows the paste button for a while after something was copied, between words. */
+    private fun updatePaste() {
+        mainHandler.removeCallbacks(pasteExpired)
+        val left = clipTime + PASTE_MS - System.currentTimeMillis()
+        val offer = clipTime != 0L && clipTime != clipDone && left in 1..PASTE_MS && !collecting
+        strip?.paste = offer && (composing.isEmpty() || swipePicked)
+        if (offer) mainHandler.postDelayed(pasteExpired, left)
+    }
+
+    override fun onPaste() {
+        val ic = currentInputConnection ?: return
+        markEdit()
+        undoAutocorrect = null
+        clipDone = clipTime
+        val text = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text
+        val owed = composing.isNotEmpty() || phantomSpace
+        ic.beginBatchEdit()
+        if (composing.isNotEmpty()) commitWord(ic, autocorrect = false)
+        phantomSpace = false
+        if (text.isNullOrEmpty()) {
+            ic.endBatchEdit()
+            ic.performContextMenuAction(android.R.id.paste) // the app may make something of it
+        } else {
+            if (owed && !text[0].isWhitespace()) ic.commitText(" ", 1)
+            ic.commitText(text, 1)
+            ic.endBatchEdit()
+        }
+        updateAutoCaps()
+        updateSuggestions()
+    }
+
+    override fun onPasteDismissed() {
+        clipDone = clipTime
+        updatePaste()
+    }
+
     private fun updateSuggestions() {
         val st = strip ?: return
+        updatePaste()
         if (!suggestionsAllowed || !Core.ready) {
             stopLmWait()
             st.setSuggestions(emptyList())
@@ -1507,6 +1654,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
 
     private fun markEdit() {
         lastEditTime = SystemClock.uptimeMillis()
+        fieldEdited = true
         cursorWord = null
         cursorMoving = false
         afterDelete = false
@@ -1592,6 +1740,9 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         /** Longest the strip waits for the language model before showing words without it. */
         private const val LM_WAIT_MS = 300L
 
+        /** How long after copying something the bar offers to paste it. */
+        internal const val PASTE_MS = 3 * 60_000L
+
         /** Typed right after a word without the space it would otherwise get. */
         private const val ATTACHED = ".,!?;:)]}>%'’”…-–—_/\\"
 
@@ -1616,10 +1767,38 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
  * of the insets. Switching rows then animates without resizing the window: resizing it every
  * frame stuttered on the phone.
  */
-private class KeyboardFrame(context: Context, private val kv: KeyboardView, content: View) : FrameLayout(context) {
+private class KeyboardFrame(
+    context: Context,
+    private val kv: KeyboardView,
+    private val strip: SuggestionStrip,
+    private val chips: AutofillChips,
+    private val content: View,
+) : FrameLayout(context) {
     init {
         clipChildren = false // key popups can reach above the strip
         addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+        addView(chips, LayoutParams(0, 0)) // see placeChips
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        placeChips()
+    }
+
+    /** Puts [chips] over the strip's room for words. */
+    fun placeChips() {
+        if (chips.visibility != VISIBLE || strip.height == 0) return
+        val (from, to) = strip.room()
+        val x = content.left + strip.left
+        val y = content.top + strip.top
+        val w = (to - from).toInt()
+        chips.gap = strip.gap?.takeIf { it.first > from && it.second < to }
+            ?.let { (it.first - from).toInt() to (it.second - from).toInt() }
+        chips.measure(
+            MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(strip.height, MeasureSpec.EXACTLY),
+        )
+        chips.layout(x + from.toInt(), y, x + from.toInt() + w, y + strip.height)
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {

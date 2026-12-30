@@ -1141,6 +1141,16 @@ class KeyboardViewTest {
             }
             strip.recording = false
 
+            // Something was just copied.
+            strip.paste = true
+            for ((suffix, words) in listOf("" to listOf("I", "the", "thanks", "you"), "-idle" to emptyList())) {
+                strip.setSuggestions(words)
+                val bmpP = Bitmap.createBitmap(width, root.measuredHeight, Bitmap.Config.ARGB_8888)
+                root.draw(Canvas(bmpP))
+                File(out, "keyboard-$name-paste$suffix.png").outputStream().use { bmpP.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
+            strip.paste = false
+
             // A tap preview on L, then holding E (long-press popup).
             kv.numberRow = true
             root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
