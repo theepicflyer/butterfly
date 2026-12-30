@@ -29,6 +29,9 @@ class Lexicon {
         /** Key index (0..25) of every letter. */
         val keys: ByteArray = ByteArray(letters.length) { (letters[it] - 'a').toByte() }
 
+        /** The letters in it, one bit each: a quick check for words that can't be alike ([Respeller]). */
+        val mask: Int = keys.fold(0) { m, k -> m or (1 shl k.toInt()) }
+
         /** Extra prior for words the user types often. */
         val userBoost: Float
             get() = if (userCount > 0) USER_BOOST * ln(1f + userCount) else 0f

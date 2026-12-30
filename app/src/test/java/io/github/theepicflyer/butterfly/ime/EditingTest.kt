@@ -695,6 +695,37 @@ class EditingTest {
         assertEquals("Helko", text)
         ime.onKey(Codes.SPACE)
         assertEquals("Helko ", text)
+        // Set off by punctuation or a new line.
+        for (c in listOf('.', '?')) {
+            Core.forgetLearned(ime) // "helko" is on probation
+            setField("")
+            tap("helko")
+            key(c)
+            assertEquals("Hello$c", text)
+            ime.onKey(Codes.DELETE)
+            assertEquals("Helko", text)
+            key(c)
+            assertEquals("Helko$c", text)
+            ime.onKey(Codes.DELETE)
+            assertEquals("only right after the correction", "Helko", text)
+        }
+        Core.forgetLearned(ime)
+        setField("")
+        tap("helko")
+        ime.onKey(Codes.ENTER)
+        assertEquals("Hello\n", text)
+        ime.onKey(Codes.DELETE)
+        assertEquals("Helko", text)
+        // Something typed since: delete just deletes.
+        Core.forgetLearned(ime)
+        setField("")
+        tap("helko")
+        key('.')
+        key(')')
+        ime.onKey(Codes.DELETE)
+        ime.onKey(Codes.DELETE)
+        assertEquals("Hello", text)
+        Core.forgetLearned(ime)
     }
 
     /** Puts [s] in the field with the cursor at the end, as if the user had tapped there. */
@@ -1163,7 +1194,7 @@ class EditingTest {
         try {
             for (forget in listOf({ Core.forget("ruan") }, { Core.forgetLearned(ime) })) {
                 assertTrue("not a word yet", typeAndKeep("ruan"))
-                typeAndKeep("ruan")
+                assertFalse("on probation", typeAndKeep("ruan"))
                 assertFalse("learned", typeAndKeep("ruan"))
                 assertFalse(Core.lexicon.find("ruan")!!.blocked)
                 forget()
@@ -1173,6 +1204,74 @@ class EditingTest {
         } finally {
             Core.forgetLearned(ime)
         }
+    }
+
+    @Test
+    fun aWordTypedOnceIsOnProbation() {
+        Core.forgetLearned(ime)
+        try {
+            assertTrue(typeAndKeep("ruan"))
+            assertTrue(Core.onProbation("Ruan"))
+            assertEquals("not a word yet", null, Core.lexicon.find("ruan")?.takeIf { !it.blocked })
+            setField("see ")
+            tap("rua")
+            assertFalse("not offered yet", "ruan" in shown())
+
+            // Not used again in time: it starts over, corrected again.
+            val now = System.currentTimeMillis()
+            Core.clock = { now + (Core.PROBATION_DAYS + 1) * 86_400_000L }
+            assertFalse(Core.onProbation("ruan"))
+            assertTrue(typeAndKeep("ruan"))
+            assertEquals(null, Core.lexicon.find("ruan")?.takeIf { !it.blocked })
+
+            // Used again in time: learned.
+            Core.clock = { now + (2 * Core.PROBATION_DAYS) * 86_400_000L }
+            assertFalse(typeAndKeep("ruan"))
+            assertFalse(Core.lexicon.find("ruan")!!.blocked)
+        } finally {
+            Core.clock = System::currentTimeMillis
+            Core.forgetLearned(ime)
+        }
+    }
+
+    @Test
+    fun goingBackToFixAWordEndsItsProbation() {
+        Core.forgetLearned(ime)
+        try {
+            typeAndKeep("helko")
+            assertTrue(Core.onProbation("helko"))
+            repeat(3) { ime.onKey(Codes.DELETE) } // the space, o, k
+            tap("lo")
+            ime.onKey(Codes.SPACE)
+            assertEquals("see hello ", text)
+            assertFalse(Core.onProbation("helko"))
+            // By a pick for the word at the cursor.
+            typeAndKeep("helko")
+            assertTrue(Core.onProbation("helko"))
+            tapTextAt(7)
+            ime.onSuggestionPicked("hello")
+            assertEquals("see hello ", text)
+            assertFalse(Core.onProbation("helko"))
+        } finally {
+            Core.forgetLearned(ime)
+        }
+    }
+
+    @Test
+    fun swappedMissingAndExtraLettersAreFixed() {
+        for ((typed, word) in listOf("becuase" to "because", "tonigt" to "tonight", "somethimng" to "something", "teh" to "the")) {
+            setField("ok ")
+            tap(typed)
+            assertEquals(typed, word, child<SuggestionStrip>().bestShown())
+            ime.onKey(Codes.SPACE)
+            assertEquals("ok $word ", text)
+            ime.onKey(Codes.DELETE)
+            assertEquals("ok $typed", text)
+        }
+        setField("ok ")
+        tap("tomorr")
+        assertTrue("${shown()}", "tomorrow" in shown().take(4))
+        Core.forgetLearned(ime)
     }
 
     @Test

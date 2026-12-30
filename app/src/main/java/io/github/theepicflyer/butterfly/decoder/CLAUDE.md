@@ -7,6 +7,7 @@ Pure Kotlin, no Android dependencies, so it runs fast in JVM unit tests. Coordin
 - `GestureDecoder.kt`: swipe decoding. Two or more strokes means two thumbs. For each word, a depth-first search assigns every letter to a stroke (`search`/`evaluate`): a stroke may take letters on its own half (`KeyGeometry.SIDE` of its start key), or letters on the other half that its path passes within `crossRadius` of (cost `crossWeight` each). Each stroke's first and last letters must be in its start/end masks; assignments whose letters are wildly out of time order (`orderSlackMs`) are skipped. Each stroke is compared with the ideal path through its letters by DTW, plus endpoint and corner terms, combined with the frequency prior. The top `rerank` candidates are re-ranked with thumb timing ("from" vs "form"), which can also pick a different assignment. Tunables are in `GestureDecoder.Params`.
 - `TapCorrector.kt`: corrections for tapped words, from tap positions.
 - `Respeller.kt`: other spellings for a word already in the text, where no tap positions are left (the cursor put in a word, see `ime/CLAUDE.md`). Weighted edit distance (OSA: letter added, dropped, replaced, two swapped), cheaper for a neighboring QWERTY key (0.7), a doubled letter too many (0.6) or one left out of a double (0.8), a swap (0.8), or the same letters in another form (0.3, "dont" → "don't"). At most 1 edit for 3-4 letters, 2 above; none under 3 letters. Ranked by prior − 5 nats per edit. On the full dictionary (Python port): "especiallly" → especially, "recieve" → receive, "thier" → their, "becuase" → because, "helko" → hello.
+- `TypoFixer.kt`: what replaces a tapped word the dictionary lacks, and the fixes the bar offers. Puts `TapCorrector` (a neighboring key) and `Respeller` (a letter swapped, left out or added: 6 nats per edit, one edit, two from 7 letters) on one scale and compares them with the chance that the word is meant as typed (`unknownPrior`, by length). Before 0.20 any same-length word near enough won, however unlikely. See "Tapped typos".
 - `Lexicon.kt`: the dictionary (`assets/words_en.txt`, built by `tools/build_dictionary.py`), learned words, blocked words, completions. One entry per lowercase word; `display` is the form committed, `baseDisplay` the file's case ("Claude", "iPhone"), which "Forget learned words" goes back to. Entries are never removed, so `Entry.index` stays valid; it indexes the language model's per-word arrays. A word added later is put into the sorted and by-length indexes in place: rebuilding them took 35-45 ms on a desktop JVM, on the main thread, at the key press after each newly learned word.
 - Context: `GestureDecoder.decode`, `TapCorrector.correct`/`score` and `Lexicon.completions` take an optional `context`, priors from the language model indexed like the lexicon (see `lm/CLAUDE.md`). `Lexicon.prior(i, context)` uses it for the entries it covers (learned words added since keep their frequency) and adds the user boost either way. Null means word frequency, as before.
 - `NextWords.kt`: next-word suggestions. A table of up to 8 next words per word with P(next | word) (`assets/bigrams_en.txt`, built by `tools/build_bigrams.py` from web text: formal, and "it's"/"I'll" have nothing because the source has no apostrophes), plus pairs the user typed, which add n / (N + 2): typed once beats all but the strongest table pairs ("thank you" is 0.67). Not used to rank swipes or corrections. With the language model, `predict` takes its word probabilities instead of the table (the user's pairs still add), and works without a previous word.
@@ -25,6 +26,24 @@ Pure Kotlin, no Android dependencies, so it runs fast in JVM unit tests. Coordin
 - Simulated numbers (`DecoderAccuracyTest.oneRowLayouts`, posSd 0.28 as elsewhere): two thumbs split 78% top-1 on common words, one finger folded 63%, two thumbs folded 76%. Two thumbs beat one finger: the interleaving carries information a 1D path lacks.
 - Taps: `TapCorrector.rowSigma` 0.3 (vs 0.45), and the IME replaces a tapped real word when a correction beats it by `ONE_ROW_MARGIN` (2 nats). Without the tighter sigma a precise "nut" became "but". Learned words get a prior boost, so a word typed on purpose a few times stops being replaced.
 - Ideas not tried: a speed term (fingers slow at letters in the middle of a straight run, which DTW on arc length ignores).
+
+## Tapped typos (Dec 30 2026)
+
+- Simulated slips in common words, tapped with 0.18 key of scatter, by the letters typed; "unknown" are 400 words per length that wordfreq has and the dictionary doesn't (names, acronyms). Fixed right, before 0.20 → now:
+
+  | Letters | Swapped | Left out | Extra | Neighbor key | Unknown changed |
+  |---|---|---|---|---|---|
+  | 3 | 4 → 81% | 0 → 19% | | 92 → 92% | 65 → 30% |
+  | 4 | 6 → 79% | 0 → 23% | 0 → 82% | 92 → 88% | 60 → 41% |
+  | 5 | 13 → 78% | 0 → 49% | 0 → 84% | 95 → 94% | 53 → 35% |
+  | 6 | 17 → 91% | 0 → 68% | 0 → 80% | 99 → 99% | 37 → 30% |
+  | 7+ | 16 → 95% | 0 → 81% | 0 → 88% | 100 → 99% | 12 → 12% |
+
+- With the language model's priors on the collection phrases: swapped 97%, left out 80%, extra 95%, neighbor 99%, fewer unknown words changed than without. `unknownPrior` fits both scales.
+- One row: edits rarely help (the letters read from taps are off anyway: swapped 20-28%), so mostly the unknown-word threshold matters there: unknown 4+ letters changed 54 → about 25%.
+- The bar: fixes and completions in one list by score. The word being typed is among the two slots beside the typed letters 63% of the time after 2+ letters, against 20% when same-length corrections came first.
+- 0.3 ms a word on a desktop JVM. `Lexicon.Entry.mask` (which letters a word has) skips most words before the edit distance.
+- A word in the dictionary is never fixed (except on one row), so misspellings must stay out of it: "teh" was in (`NOT_WORDS` in `tools/build_dictionary.py`).
 
 ## Changing the decoder
 
@@ -97,16 +116,6 @@ Tapped words on one row are corrected right 97% of the time in simulation (taps 
 
 Recorded swipes are the 556 collected ones, with lm-3 and learned offsets.
 
-- Tapped typos: `TapCorrector` only finds words of the same length, so a swapped, missing or extra letter is rarely fixed. Adding `Respeller` words at most one edit away (prior − 6 nats per edit against the tap score), on simulated taps of common words of 4+ letters. "Changed" is how often a word the dictionary lacks, typed on purpose, gets replaced: 695 rare dictionary words hidden for the test, and 51 names, foods and brands.
-
-  | | Swapped | Left out | Extra | Rare changed | Names etc. changed |
-  |---|---|---|---|---|---|
-  | Now | 15% | 0% | 0% | 32% | 39% |
-  | Any word | 94% | 64% | 98% | 63% | 59% |
-  | Only words of zipf 4 and up (7,000) | 86% | 56% | 87% | 37% | 45% |
-  | Only zipf 4.5 and up (3,000) | 77% | 45% | 75% | 35% | 43% |
-
-  Offered in the bar without replacing anything, the right word is among the top three 94–100% of the time.
 - Room left in ranking: 500 of 556 right, 17 more in the top three, none at 4 to 8, 39 not found or far down (mostly letters the thumbs never reached). Better ranking alone can win at most about 3 points.
 - Word use counts don't hurt over time: after 1k to 100k words of simulated use, 88.7–89.9% against 89.9% with none. Capping the boost at 2 nats scored about 0.5 point higher, within noise.
 - Revising the previous swiped word once the next one is known (381 pairs): first word 92.7 → 93.4% (3 fixed, 0 broken at a margin of 1 nat).

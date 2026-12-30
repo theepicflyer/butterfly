@@ -12,6 +12,7 @@ import io.github.theepicflyer.butterfly.decoder.NextWords
 import io.github.theepicflyer.butterfly.decoder.Respeller
 import io.github.theepicflyer.butterfly.decoder.TapCorrector
 import io.github.theepicflyer.butterfly.decoder.TouchOffsets
+import io.github.theepicflyer.butterfly.decoder.TypoFixer
 import java.io.File
 import java.util.concurrent.Executors
 
@@ -110,11 +111,15 @@ object Core {
     /** Prior for a word the user taught the keyboard (about zipf 3.2, a fairly common word). */
     private const val NEW_WORD_PRIOR = 3.2f * Lexicon.LN10
 
+    /** How long a word typed once waits for its second use. */
+    const val PROBATION_DAYS = 14
+
     val lexicon = Lexicon()
     val decoder = GestureDecoder(lexicon)
     val corrector = TapCorrector(lexicon)
     val nextWords = NextWords(lexicon)
     val respeller = Respeller(lexicon)
+    val typoFixer = TypoFixer(lexicon, corrector, respeller)
 
     /** Where the user's thumbs land on the keys, learned from kept swipes (main thread only, once [ready]). */
     val touchOffsets = TouchOffsets()
@@ -131,8 +136,18 @@ object Core {
     private var pairsFile: File? = null
     private var offsetsFile: File? = null
 
-    /** Unknown typed words seen once; learned on the second use. Key: lowercase. */
-    private val pending = HashMap<String, Pair<String, Int>>()
+    /**
+     * Unknown words typed and kept once: on probation until a second use within
+     * [PROBATION_DAYS] teaches them ([learn]), or the time is up. Key: lowercase.
+     */
+    private val probation = HashMap<String, Probation>()
+
+    /** [word] as typed, last on [day] (days since 1970). */
+    private class Probation(val word: String, val day: Long)
+
+    /** The time, for tests to change. */
+    internal var clock: () -> Long = System::currentTimeMillis
+    private fun today() = clock() / 86_400_000L
 
     /** Times a word was typed with a deliberate capital (lowercase key). */
     private val capVotes = HashMap<String, Int>()
@@ -193,8 +208,9 @@ object Core {
     }
 
     /**
-     * Records that [word] was committed. Known words get a frequency boost; unknown words typed
-     * letter by letter are learned the second time they are used.
+     * Records that [word] was committed. Known words get a frequency boost. An unknown word typed
+     * letter by letter goes on probation: once may be a mistake. A second use within
+     * [PROBATION_DAYS] days teaches it.
      *
      * @param typed the word was tapped out (not swiped or corrected)
      * @param userCapitalized the first letter was capitalized with the shift key mid-sentence
@@ -232,9 +248,8 @@ object Core {
             return
         }
         if (!typed || letters.length < 2) return
-        val count = (pending[lower]?.second ?: 0) + 1
-        if (count >= 2) {
-            pending.remove(lower)
+        if (onProbation(w)) {
+            probation.remove(lower)
             lexicon.add(w, NEW_WORD_PRIOR, learned = true)?.let {
                 it.display = w
                 it.baseDisplay = w
@@ -242,9 +257,22 @@ object Core {
                 it.userCount = 2
             }
         } else {
-            pending[lower] = w to count
+            probation[lower] = Probation(w, today())
         }
         dirty = true
+    }
+
+    /**
+     * Whether unknown [word] was typed and kept lately: autocorrection leaves it alone then, so
+     * the second use that teaches it can happen. It isn't offered or swiped until it is learned.
+     */
+    fun onProbation(word: String): Boolean = probation[word.lowercase()]?.let(::current) == true
+
+    private fun current(p: Probation) = today() - p.day <= PROBATION_DAYS
+
+    /** The user went back and changed [word]: it was a mistake, not a new word. */
+    fun endProbation(word: String) {
+        if (probation.remove(word.lowercase()) != null) dirty = true
     }
 
     /**
@@ -314,7 +342,7 @@ object Core {
         val file = userFile ?: File(context.applicationContext.filesDir, USER_FILE)
         val pairs = pairsFile ?: File(context.applicationContext.filesDir, PAIRS_FILE)
         val offsets = offsetsFile ?: File(context.applicationContext.filesDir, OFFSETS_FILE)
-        pending.clear()
+        probation.clear()
         capVotes.clear()
         lowerVotes.clear()
         if (ready) {
@@ -361,7 +389,7 @@ object Core {
             }
             sb.append(e.display).append('\t').append(e.userCount).append('\t').append(flags).append('\n')
         }
-        for ((_, p) in pending) sb.append(p.first).append('\t').append(p.second).append("\tP\n")
+        for (p in probation.values) if (current(p)) sb.append(p.word).append("\t1\tP\t").append(p.day).append('\n')
         val pairs = StringBuilder()
         for ((a, b, n) in nextWords.learnedPairs()) pairs.append(a).append('\t').append(b).append('\t').append(n).append('\n')
         dirty = false
@@ -418,7 +446,8 @@ object Core {
                 val count = parts[1].toIntOrNull() ?: 0
                 val flags = parts[2]
                 if ('P' in flags) {
-                    pending[word.lowercase()] = word to count
+                    // Before 0.20 there was no day.
+                    probation[word.lowercase()] = Probation(word, parts.getOrNull(3)?.toLongOrNull() ?: today())
                     return@forEachLine
                 }
                 val e = if ('L' in flags) lexicon.add(word, NEW_WORD_PRIOR, learned = true) else lexicon.find(word)

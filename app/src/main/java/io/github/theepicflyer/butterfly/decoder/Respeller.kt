@@ -16,21 +16,29 @@ class Respeller(private val lex: Lexicon) {
     /**
      * Words close to [word] (as written, apostrophes and case included), best first. The word
      * itself is left out, but not another form of its letters ("dont" gives "don't").
+     * [context]: see [Lexicon.prior]. [maxEdits] and [editNats]: see [EDIT_NATS]; [TypoFixer] is
+     * stricter than the suggestions for a word in the text.
      */
-    fun suggest(word: String, limit: Int): List<Result> {
+    fun suggest(
+        word: String, limit: Int, context: FloatArray? = null,
+        maxEdits: Float = 2f, editNats: Float = EDIT_NATS,
+    ): List<Result> {
         val a = Lexicon.lettersOf(word) ?: return emptyList()
         val n = a.length
         if (n < 3) return emptyList() // short words are a key or two from dozens of others
-        val maxCost = if (n <= 4) 1f else 2f
+        val maxCost = if (n <= 4) minOf(1f, maxEdits) else maxEdits
         val maxLenDiff = (maxCost / DOUBLE_EXTRA).toInt()
         val prev2 = FloatArray(Lexicon.MAX_LEN + 1)
         val prev = FloatArray(Lexicon.MAX_LEN + 1)
         val cur = FloatArray(Lexicon.MAX_LEN + 1)
         val best = ArrayList<Result>()
+        // Only a replaced, added or left out letter changes which letters there are, by two at most.
+        val mask = a.fold(0) { m, c -> m or (1 shl (c - 'a')) }
+        val maxOther = 2 * (maxCost / NEAR_KEY).toInt()
         for (m in maxOf(1, n - maxLenDiff)..minOf(Lexicon.MAX_LEN, n + maxLenDiff)) {
             for (w in lex.withLetterCount(m)) {
                 val e = lex[w]
-                if (e.blocked) continue
+                if (e.blocked || Integer.bitCount(e.mask xor mask) > maxOther) continue
                 val b = e.letters
                 val cost = if (b == a) {
                     if (e.display.equals(word, ignoreCase = true)) continue
@@ -39,7 +47,7 @@ class Respeller(private val lex: Lexicon) {
                     distance(a, b, maxCost, prev2, prev, cur)
                 }
                 if (cost > maxCost) continue
-                best.add(Result(e, cost, lex.prior(w, null) - EDIT_NATS * cost))
+                best.add(Result(e, cost, lex.prior(w, context) - editNats * cost))
             }
         }
         best.sortByDescending { it.score }

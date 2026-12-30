@@ -95,8 +95,11 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
     /** A space is owed before the next word (after picking a suggestion). */
     private var phantomSpace = false
 
-    /** (typed, corrected) right after an autocorrection, so delete can undo it. */
-    private var undoAutocorrect: Pair<String, String>? = null
+    /** [typed] was just autocorrected to [corrected], followed by [after]: a space, punctuation or a line break. */
+    private class Undo(val typed: String, val corrected: String, val after: String)
+
+    /** Right after an autocorrection, so delete can undo it. */
+    private var undoAutocorrect: Undo? = null
 
     /**
      * The word the user put the cursor in or on (tapping in the text, or sliding the space bar),
@@ -681,16 +684,16 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         if (composing.isEmpty() || swipePicked) updateSuggestions() // next words follow the shift
     }
 
-    private fun onDelete(ic: InputConnection, undo: Pair<String, String>?) {
+    private fun onDelete(ic: InputConnection, undo: Undo?) {
         undoAutocorrect = null
         if (undo != null && composing.isEmpty()) {
-            // Backspace right after an autocorrection restores what was typed.
-            val (typed, corrected) = undo
-            val before = ic.getTextBeforeCursor(corrected.length + 1, 0)?.toString()
-            if (before == "$corrected ") {
+            // Backspace right after an autocorrection takes back what set it off (the space, say)
+            // and restores what was typed.
+            val fixed = undo.corrected + undo.after
+            if (ic.getTextBeforeCursor(fixed.length, 0)?.toString() == fixed) {
                 ic.beginBatchEdit()
-                ic.deleteSurroundingText(corrected.length + 1, 0)
-                composing.append(typed)
+                ic.deleteSurroundingText(fixed.length, 0)
+                composing.append(undo.typed)
                 fromGesture = false
                 suppressAutocorrect = true
                 tapX.clear(); tapY.clear()
@@ -770,11 +773,8 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         val now = SystemClock.uptimeMillis()
         ic.beginBatchEdit()
         if (composing.isNotEmpty()) {
-            val wasTyped = !fromGesture
-            val typed = composing.toString()
-            val committed = commitWord(ic, autocorrect = true)
+            commitWord(ic, autocorrect = true, after = " ")
             ic.commitText(" ", 1)
-            if (wasTyped && committed != typed) undoAutocorrect = typed to committed
             lastSpaceTime = now
         } else if (phantomSpace) {
             ic.commitText(" ", 1)
@@ -801,7 +801,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
     }
 
     private fun onEnter(ic: InputConnection) {
-        if (composing.isNotEmpty()) commitWord(ic, autocorrect = true)
+        if (composing.isNotEmpty()) commitWord(ic, autocorrect = true, after = if (multiLine) "\n" else null)
         phantomSpace = false
         when {
             multiLine -> ic.commitText("\n", 1)
@@ -826,7 +826,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         // A swiped or picked word is still owed its space before a digit or symbol ("hello 5"),
         // but not before punctuation that ends the word ("hello!").
         val owed = (if (composing.isNotEmpty()) fromGesture else phantomSpace) && !attachesToWord(ic, code)
-        if (composing.isNotEmpty()) commitWord(ic, autocorrect = punctuation)
+        if (composing.isNotEmpty()) commitWord(ic, autocorrect = punctuation, after = ch)
         phantomSpace = false
         if (owed) ic.commitText(" ", 1)
         ic.commitText(ch, 1)
@@ -989,6 +989,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
             updateSuggestions()
         } else {
             val capitalVote = userCapitalized && midSentence(ic)
+            resumed?.let { if (it != word) Core.endProbation(it) }
             if (resumed == composing.toString()) keepAlternatives(from = composing.toString(), to = word)
             ic.commitText(word, 1)
             if (recording) SwipeLog.typed(word)
@@ -1044,6 +1045,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
             ic.endBatchEdit()
             if (recording) SwipeLog.typed(word)
             if (learnAllowed && prefs.learn) Core.learn(word, typed = false, userCapitalized = false)
+            Core.endProbation(at.word)
             cursorWordShown = null // the word was learned
             keepAlternatives(from = at.word, to = word)
         }
@@ -1143,14 +1145,20 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         if (correction != null) out.add(correction)
         out.add(typed)
         val letters = Lexicon.lettersOf(typed)
-        val geo = tapGeometry
-        if (letters != null && geo != null && tapX.size == letters.length && geo === keyboard?.geometry) {
-            for (r in Core.corrector.correct(tapX.toFloatArray(), tapY.toFloatArray(), geo, 3, context)) {
-                out.add(matchCase(r.entry.display, typed))
-            }
-        }
         if (letters != null) {
-            for (e in Core.lexicon.completions(letters, 4, context = context)) out.add(matchCase(e.display, typed))
+            // Fixes for what is typed and longer words it may become, the likeliest first.
+            val others = ArrayList<Pair<String, Float>>()
+            val geo = tapGeometry
+            val tapped = geo != null && tapX.size == letters.length && geo === keyboard?.geometry
+            if (tapped) for (f in Core.typoFixer.fixes(letters, tapX.toFloatArray(), tapY.toFloatArray(), geo, 4, context)) {
+                others.add(f.entry.display to f.score)
+            }
+            val unknown = if (tapped) Core.typoFixer.unknownPrior(letters.length, geo) else 0f
+            for (e in Core.lexicon.completions(letters, 4, context = context)) {
+                others.add(e.display to Core.lexicon.prior(e.index, context) - unknown)
+            }
+            others.sortByDescending { it.second }
+            for ((w, _) in others) out.add(matchCase(w, typed))
         }
         st.setSuggestions(out.toList())
     }
@@ -1367,6 +1375,7 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
     private fun autocorrection(typed: String, context: FloatArray? = lmResult(afterComposing = false)?.priors): String? {
         if (!autocorrectAllowed || !prefs.autocorrect || suppressAutocorrect || !Core.ready) return null
         if (resumed?.startsWith(typed) == true) return null // picked back up, nothing added
+        if (Core.onProbation(typed)) return null
         if (prefs.autoCaps && typed == typed.lowercase()) Core.capitalizedForm(typed)?.let { return it }
         val letters = Lexicon.lettersOf(typed) ?: return null
         if (letters.length < 2 || tapX.size != letters.length) return null
@@ -1391,22 +1400,32 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         }
         val xs = tapX.toFloatArray()
         val ys = tapY.toFloatArray()
-        val best = Core.corrector.correct(xs, ys, geo, 1, context).firstOrNull() ?: return null
-        if (best.spatialCost > 0.5f * letters.length + 0.6f) return null
-        if (known != null && (best.entry === known || best.score - Core.corrector.score(known, xs, ys, geo, context) < ONE_ROW_MARGIN)) return null
-        val fixed = matchCase(best.entry.display, typed)
+        val best = if (known == null) {
+            Core.typoFixer.fixes(letters, xs, ys, geo, 1, context).firstOrNull()?.takeIf { it.score > 0 }?.entry
+        } else {
+            Core.corrector.correct(xs, ys, geo, 1, context).firstOrNull()?.takeIf {
+                it.entry !== known && it.spatialCost <= 0.5f * letters.length + 0.6f &&
+                    it.score - Core.corrector.score(known, xs, ys, geo, context) >= ONE_ROW_MARGIN
+            }?.entry
+        } ?: return null
+        val fixed = matchCase(best.display, typed)
         return if (fixed == typed) null else fixed
     }
 
     // ---- helpers ----
 
-    /** Commits the composing word (optionally autocorrected) and returns what was committed. */
-    private fun commitWord(ic: InputConnection, autocorrect: Boolean): String {
+    /**
+     * Commits the composing word (optionally autocorrected) and returns what was committed.
+     * [after]: what the caller puts right behind it, if delete can take an autocorrection back.
+     */
+    private fun commitWord(ic: InputConnection, autocorrect: Boolean, after: String? = null): String {
         val typed = composing.toString()
         val word = (if (autocorrect && !fromGesture) autocorrection(typed, lmResult(afterComposing = false, use = "autocorrect")?.priors) else null) ?: typed
         val capitalVote = userCapitalized && word == typed && midSentence(ic)
         ic.commitText(word, 1)
         if (word != typed) flashCorrection(ic, typed, word)
+        if (word != typed && after != null) undoAutocorrect = Undo(typed, word, after)
+        resumed?.let { if (it != word) Core.endProbation(it) }
         if (recording && !fromGesture) SwipeLog.typed(word)
         if (fromGesture) settleTouch(word)
         if (learnAllowed && prefs.learn && resumed?.startsWith(word) != true) {
