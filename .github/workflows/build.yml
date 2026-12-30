@@ -58,6 +58,14 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Build APK
         run: ./gradlew assembleRelease --console=plain
+      # With the private key, once keystore/lineage names one. A pull request from a fork gets no
+      # secrets and keeps the public key; main fails without them.
+      - name: Sign
+        env:
+          SIGNING_KEYSTORE: ${{ secrets.SIGNING_KEYSTORE }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+          SIGNING_REQUIRED: ${{ github.ref == 'refs/heads/main' }}
+        run: tools/sign_apk.sh app/build/outputs/apk/release/app-release.apk
       - uses: actions/upload-artifact@v4
         with:
           name: butterfly-apk

@@ -27,6 +27,7 @@
 - Reach past the middle: each half also types the three letters just beyond it.
 - Get suggestions that learn your words, plus an optional on-phone language model that picks the word that fits the sentence.
 - Hold a key for symbols and accents, or slide along the space bar to move the cursor.
+- Paste what you just copied, or fill in a login from your password manager, straight from the suggestion bar.
 
 <table>
   <tr>
@@ -50,7 +51,7 @@ Butterfly is built for the Pixel 10 Pro Fold and types English only. Add the lan
 ## Privacy
 
 - Butterfly has no internet permission; the only one it asks for is vibration.
-- Learned words, where your thumbs land, recent emoji and settings stay on the phone.
+- Learned words, where your thumbs land, recent emoji and settings stay on the phone and in your own Google backup, if you have that on.
 - Swipe recording is off by default, and recordings leave the phone only if you export them.
 - Nothing typed in password or incognito fields is learned or recorded.
 - The language model runs offline and forgets your text when the keyboard closes.

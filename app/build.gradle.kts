@@ -83,8 +83,8 @@ android {
         applicationId = "io.github.theepicflyer.butterfly"
         minSdk = 29
         targetSdk = 36
-        versionCode = 40
-        versionName = "0.19.2"
+        versionCode = 41
+        versionName = "0.20.0"
 
         // The model runtime is the only native code: 64-bit ARM, every phone since about 2015.
         ndk { abiFilters += "arm64-v8a" }
@@ -111,8 +111,8 @@ android {
     }
 
     signingConfigs {
-        // A fixed, checked-in key so every build (local or CI) can update the installed app.
-        // It is a development key, not a secret.
+        // A fixed, checked-in key, not a secret. tools/sign_apk.sh signs again with the private
+        // key, once there is one.
         create("shared") {
             storeFile = rootProject.file("keystore/debug.keystore")
             storePassword = "android"
