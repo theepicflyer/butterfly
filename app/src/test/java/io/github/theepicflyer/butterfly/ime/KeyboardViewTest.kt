@@ -1074,6 +1074,49 @@ class KeyboardViewTest {
     }
 
     @Test
+    fun numberPads() {
+        for (width in listOf(2076, 1080)) for (page in Page.entries.filter { it.isPad }) {
+            val rec = Recorder()
+            val kv = keyboard(width, rec)
+            val height = kv.height
+            kv.page = page
+            kv.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
+            kv.layout(0, 0, width, kv.measuredHeight)
+            assertEquals(height, kv.height)
+            val keys = kv.placed!!.keys
+            for (a in keys) for (b in keys) if (a !== b) {
+                val apart = a.right <= b.left + 1 || b.right <= a.left + 1 || a.bottom <= b.top + 1 || b.bottom <= a.top + 1
+                assertTrue("$page ${a.spec.label} over ${b.spec.label}", apart)
+            }
+            // No key is narrower than a digit.
+            val digitW = kv.keyFor('1'.code)!!.let { it.right - it.left }
+            for (k in keys) assertTrue("$page ${k.spec.label} is narrow", k.right - k.left > digitW - 1)
+            // 1 2 3 on top, and 0 under 8.
+            assertTrue(kv.keyFor('1'.code)!!.cy < kv.keyFor('7'.code)!!.cy)
+            assertEquals(kv.keyFor('8'.code)!!.cx, kv.keyFor('0'.code)!!.cx, 1f)
+            // Every digit types, and so do a digit and a comma held for long.
+            val touch = Touch(kv)
+            var t = 1000L
+            for (c in "0123456789") {
+                val (x, y) = kv.center(c)
+                touch.press(0, x, y, t)
+                touch.release(0, t + 50)
+                t += 100
+            }
+            for (c in "1,") {
+                val k = kv.keyFor(c.code) ?: continue
+                touch.press(0, k.cx, k.cy, t)
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600))
+                touch.release(0, t + 600)
+                t += 1000
+            }
+            val held = if (kv.keyFor(','.code) != null) "1," else "1"
+            assertEquals("0123456789$held", rec.keys.map { it.toChar() }.joinToString(""))
+            assertTrue(rec.longPresses.isEmpty())
+        }
+    }
+
+    @Test
     fun screenshots() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         val out = File("build/screenshots").apply { mkdirs() }
@@ -1205,6 +1248,15 @@ class KeyboardViewTest {
             val bmpS = Bitmap.createBitmap(width, root.measuredHeight, Bitmap.Config.ARGB_8888)
             root.draw(Canvas(bmpS))
             File(out, "keyboard-$name-symbols.png").outputStream().use { bmpS.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            kv.enterIcon = R.drawable.key_done
+            for (page in Page.entries.filter { it.isPad }) {
+                kv.page = page
+                root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
+                root.layout(0, 0, width, root.measuredHeight)
+                val bmpN = Bitmap.createBitmap(width, root.measuredHeight, Bitmap.Config.ARGB_8888)
+                root.draw(Canvas(bmpN))
+                File(out, "pad-$name-${page.name.lowercase()}.png").outputStream().use { bmpN.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
             kv.page = Page.LETTERS
             kv.enterIcon = R.drawable.key_enter
 

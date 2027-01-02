@@ -47,7 +47,12 @@ class KeySpec(val label: String, val code: Int, val half: Int, val x: Float, val
     var group: Int = -1
 }
 
-enum class Page { LETTERS, SYMBOLS, SYMBOLS2 }
+/** The pages of keys. [NUMBERS], [PHONE] and [DATE_TIME] are number pads, for fields that ask for them. */
+enum class Page {
+    LETTERS, SYMBOLS, SYMBOLS2, NUMBERS, PHONE, DATE_TIME;
+
+    val isPad: Boolean get() = this == NUMBERS || this == PHONE || this == DATE_TIME
+}
 
 /**
  * Static key layouts: a split one for the unfolded screen and a full one for narrow screens,
@@ -120,10 +125,14 @@ object Layouts {
     ): List<KeySpec> {
         val oneRow = compact && page == Page.LETTERS
         val keys = when {
+            page.isPad -> buildPad(page, split)
             oneRow -> buildCompact(split, emojiKey, barKeys)
             split -> buildSplit(page, numberRow, emojiKey, stagger, apostrophe)
             else -> buildFull(page, numberRow, emojiKey)
         }
+        // Nothing to hold on a pad: number fields refuse "½" and the like, so a digit pressed a
+        // little long would be lost.
+        if (page.isPad) return keys
         val digitsOnTop = numberRow && page == Page.LETTERS
         for (k in keys) {
             if (oneRow && k.isLetter) {
@@ -219,6 +228,60 @@ object Layouts {
         return out
     }
 
+    /**
+     * The characters of a number pad around its digits. [folded] are the keys left of 1 and 4
+     * and [foldedEnd] the key right of 9; [unfolded] are the rows of the split layout's left
+     * half and [unfoldedEnd] the key right of 6. [bottom] is the row under 7 8 9.
+     */
+    private class Pad(val folded: List<String>, val foldedEnd: String, val unfolded: List<String>, val unfoldedEnd: String, val bottom: String)
+
+    private val PADS = mapOf(
+        Page.NUMBERS to Pad(listOf("+", "-"), "%", listOf("+ * / =", "( ) % ^", "$ # : ;"), "-", ", 0 ."),
+        Page.PHONE to Pad(listOf("+", "-"), ",", listOf("+ ( )", "/ .", ", ;"), "-", "* 0 #"),
+        Page.DATE_TIME to Pad(listOf("-", "."), ",", listOf(". ,", "+ _", "( )"), "-", "/ 0 :"),
+    )
+
+    /**
+     * A number pad: 1 2 3 on top, 0 at the bottom, delete and enter on the right. Full width, the
+     * pad is five equal columns, with the digits in the middle. Split, all the digits are on the
+     * right half, so one thumb types a number, and the symbols are on the left one. ABC leads to
+     * the letters, whose ?123 leads back in number fields, and !?# to the symbols.
+     */
+    private fun buildPad(page: Page, split: Boolean): List<KeySpec> {
+        val pad = PADS.getValue(page)
+        val out = ArrayList<KeySpec>()
+        val digits = listOf("1 2 3", "4 5 6", "7 8 9", pad.bottom)
+        fun RowBuilder.spread(s: String, units: Float): RowBuilder {
+            val chars = s.split(' ')
+            for (c in chars) key(c, w = units / chars.size)
+            return this
+        }
+        fun RowBuilder.end(y: Int, w: Float): RowBuilder = when (y) {
+            0 -> key("del", Codes.DELETE, w)
+            1 -> if (split) key(pad.unfoldedEnd, w = w) else key("space", Codes.SPACE, w)
+            2 -> if (split) key("space", Codes.SPACE, w) else key(pad.foldedEnd, w = w)
+            else -> key("enter", Codes.ENTER, w)
+        }
+        for (y in 0..3) {
+            val row = RowBuilder(0, y.toFloat())
+            if (split) {
+                val w = SPLIT_UNITS / 4
+                if (y < 3) row.spread(pad.unfolded[y], SPLIT_UNITS)
+                else row.key("ABC", Codes.LETTERS, w).key("!?#", Codes.SYMBOLS, w).key("space", Codes.SPACE, 2 * w)
+                out.addAll(row.keys)
+                out.addAll(RowBuilder(1, y.toFloat()).spread(digits[y], SPLIT_UNITS * 0.75f).end(y, SPLIT_UNITS / 4).keys)
+            } else {
+                when (y) {
+                    2 -> row.key("!?#", Codes.SYMBOLS, 2f)
+                    3 -> row.key("ABC", Codes.LETTERS, 2f)
+                    else -> row.key(pad.folded[y], w = 2f)
+                }
+                out.addAll(row.spread(digits[y], 6f).end(y, 2f).keys)
+            }
+        }
+        return out
+    }
+
     private fun buildSplit(page: Page, numberRow: Boolean, emojiKey: Boolean, stagger: Boolean, apostrophe: Boolean): List<KeySpec> {
         val step = if (stagger) 0.5f else 0f
         // The second rows (A, H) start this far in.
@@ -262,6 +325,7 @@ object Layouts {
                 r(1).chars("© ® ™ % ["),
                 r(2).chars("] < >").key("del", Codes.DELETE, 2f),
             )
+            else -> error("$page is a pad")
         }
         rows.forEach { out.addAll(it.keys) }
         out.addAll(splitBottom(page, (3 + top).toFloat(), emojiKey))
@@ -315,6 +379,7 @@ object Layouts {
                 row(1).chars("£ € ¥ ^ ° = { } \\ %"),
                 row(2).key("?123", Codes.SYMBOLS, 1.5f).chars("© ® ™ [ ] < >").key("del", Codes.DELETE, 1.5f),
             )
+            else -> error("$page is a pad")
         }
         return rows.flatMap { it.keys } + fullBottom(page, (3 + top).toFloat(), emojiKey)
     }
