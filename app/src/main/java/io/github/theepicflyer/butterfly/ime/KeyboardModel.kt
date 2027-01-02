@@ -229,21 +229,21 @@ object Layouts {
     }
 
     /**
-     * The characters of a number pad around its digits. [folded] are the rows left of 1, 4 and 7
-     * and [foldedEnd] the keys right of 9; [unfolded] are the rows of the split layout's left
+     * The characters of a number pad around its digits. [folded] are the keys left of 1 and 4
+     * and [foldedEnd] the key right of 9; [unfolded] are the rows of the split layout's left
      * half and [unfoldedEnd] the key right of 6. [bottom] is the row under 7 8 9.
      */
     private class Pad(val folded: List<String>, val foldedEnd: String, val unfolded: List<String>, val unfoldedEnd: String, val bottom: String)
 
     private val PADS = mapOf(
-        Page.NUMBERS to Pad(listOf("+ -", "* /", "( )"), "% =", listOf("+ * / =", "( ) % ^", "$ # : ;"), "-", ", 0 ."),
-        Page.PHONE to Pad(listOf("+ -", "( )", ", ;"), ".", listOf("+ ( )", "/ .", ", ;"), "-", "* 0 #"),
-        Page.DATE_TIME to Pad(listOf("-", ".", ","), "+", listOf(". ,", "+ _", "( )"), "-", "/ 0 :"),
+        Page.NUMBERS to Pad(listOf("+", "-"), "%", listOf("+ * / =", "( ) % ^", "$ # : ;"), "-", ", 0 ."),
+        Page.PHONE to Pad(listOf("+", "-"), ",", listOf("+ ( )", "/ .", ", ;"), "-", "* 0 #"),
+        Page.DATE_TIME to Pad(listOf("-", "."), ",", listOf(". ,", "+ _", "( )"), "-", "/ 0 :"),
     )
 
     /**
      * A number pad: 1 2 3 on top, 0 at the bottom, delete and enter on the right. Full width, the
-     * digits are in the middle with the symbols left of them. Split, all the digits are on the
+     * pad is five equal columns, with the digits in the middle. Split, all the digits are on the
      * right half, so one thumb types a number, and the symbols are on the left one. ABC leads to
      * the letters, whose ?123 leads back in number fields, and !?# to the symbols.
      */
@@ -259,18 +259,23 @@ object Layouts {
         fun RowBuilder.end(y: Int, w: Float): RowBuilder = when (y) {
             0 -> key("del", Codes.DELETE, w)
             1 -> if (split) key(pad.unfoldedEnd, w = w) else key("space", Codes.SPACE, w)
-            2 -> if (split) key("space", Codes.SPACE, w) else spread(pad.foldedEnd, w)
+            2 -> if (split) key("space", Codes.SPACE, w) else key(pad.foldedEnd, w = w)
             else -> key("enter", Codes.ENTER, w)
         }
         for (y in 0..3) {
             val row = RowBuilder(0, y.toFloat())
             if (split) {
-                if (y < 3) pad.unfolded.getOrNull(y)?.let { row.spread(it, SPLIT_UNITS) }
-                else row.key("ABC", Codes.LETTERS, BOTTOM_SIDE).key("!?#", Codes.SYMBOLS, 1f).key("space", Codes.SPACE, BOTTOM_SPACE)
+                val w = SPLIT_UNITS / 4
+                if (y < 3) row.spread(pad.unfolded[y], SPLIT_UNITS)
+                else row.key("ABC", Codes.LETTERS, w).key("!?#", Codes.SYMBOLS, w).key("space", Codes.SPACE, 2 * w)
                 out.addAll(row.keys)
                 out.addAll(RowBuilder(1, y.toFloat()).spread(digits[y], SPLIT_UNITS * 0.75f).end(y, SPLIT_UNITS / 4).keys)
             } else {
-                if (y < 3) row.spread(pad.folded[y], 2f) else row.key("ABC", Codes.LETTERS).key("!?#", Codes.SYMBOLS)
+                when (y) {
+                    2 -> row.key("!?#", Codes.SYMBOLS, 2f)
+                    3 -> row.key("ABC", Codes.LETTERS, 2f)
+                    else -> row.key(pad.folded[y], w = 2f)
+                }
                 out.addAll(row.spread(digits[y], 6f).end(y, 2f).keys)
             }
         }

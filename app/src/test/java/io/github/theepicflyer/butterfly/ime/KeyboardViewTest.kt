@@ -1088,6 +1088,9 @@ class KeyboardViewTest {
                 val apart = a.right <= b.left + 1 || b.right <= a.left + 1 || a.bottom <= b.top + 1 || b.bottom <= a.top + 1
                 assertTrue("$page ${a.spec.label} over ${b.spec.label}", apart)
             }
+            // No key is narrower than a digit.
+            val digitW = kv.keyFor('1'.code)!!.let { it.right - it.left }
+            for (k in keys) assertTrue("$page ${k.spec.label} is narrow", k.right - k.left > digitW - 1)
             // 1 2 3 on top, and 0 under 8.
             assertTrue(kv.keyFor('1'.code)!!.cy < kv.keyFor('7'.code)!!.cy)
             assertEquals(kv.keyFor('8'.code)!!.cx, kv.keyFor('0'.code)!!.cx, 1f)
