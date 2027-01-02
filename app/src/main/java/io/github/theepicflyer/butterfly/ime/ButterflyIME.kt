@@ -337,6 +337,9 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         return if (id != 0) res.getDimensionPixelSize(id) else (48 * resources.displayMetrics.density).toInt()
     }
 
+    /** The number pad the field asks for, or null. */
+    private var pad: Page? = null
+
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         readField(info)
@@ -358,10 +361,13 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
         val kv = keyboard ?: return
         kv.cancelSession()
         kv.gesturesEnabled = gesturesAllowed
-        val cls = info.inputType and InputType.TYPE_MASK_CLASS
-        kv.page = if (cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE ||
-            cls == InputType.TYPE_CLASS_DATETIME
-        ) Page.SYMBOLS else Page.LETTERS
+        pad = when (info.inputType and InputType.TYPE_MASK_CLASS) {
+            InputType.TYPE_CLASS_NUMBER -> Page.NUMBERS
+            InputType.TYPE_CLASS_PHONE -> Page.PHONE
+            InputType.TYPE_CLASS_DATETIME -> Page.DATE_TIME
+            else -> null
+        }
+        kv.page = pad ?: Page.LETTERS
         kv.enterIcon = enterIcon()
         updateAutoCaps()
         strip?.setSuggestions(emptyList()) // not the last field's words while waiting for the model
@@ -689,7 +695,8 @@ open class ButterflyIME : InputMethodService(), KeyboardView.Listener, Suggestio
             Codes.DELETE -> onDelete(ic, undo)
             Codes.SPACE -> onSpace(ic)
             Codes.ENTER -> onEnter(ic)
-            Codes.SYMBOLS -> keyboard?.switchPage(Page.SYMBOLS)
+            // In a number field ?123 on the letters goes back to the number pad.
+            Codes.SYMBOLS -> keyboard?.let { kv -> kv.switchPage(pad?.takeIf { kv.page == Page.LETTERS } ?: Page.SYMBOLS) }
             Codes.SYMBOLS2 -> keyboard?.switchPage(Page.SYMBOLS2)
             Codes.LETTERS -> keyboard?.switchPage(Page.LETTERS)
             Codes.EMOJI -> showEmoji(true)

@@ -1128,6 +1128,34 @@ class EditingTest {
     }
 
     @Test
+    fun numberFieldsOpenTheNumberPad() {
+        for ((type, page) in listOf(
+            InputType.TYPE_CLASS_NUMBER to Page.NUMBERS,
+            InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD to Page.NUMBERS,
+            InputType.TYPE_CLASS_PHONE to Page.PHONE,
+            InputType.TYPE_CLASS_DATETIME to Page.DATE_TIME,
+        )) {
+            openField(type)
+            ime.onStartInputView(ime.info!!, false)
+            assertEquals(page, keyboard.page)
+            key('4'); key('2'); key('0')
+            assertEquals("420", text)
+            // Letters and symbols can be reached, and the letters lead back to the pad.
+            ime.onKey(Codes.SYMBOLS)
+            assertEquals(Page.SYMBOLS, keyboard.page)
+            ime.onKey(Codes.LETTERS)
+            assertEquals(Page.LETTERS, keyboard.page)
+            ime.onKey(Codes.SYMBOLS)
+            assertEquals(page, keyboard.page)
+        }
+        openField(InputType.TYPE_CLASS_TEXT)
+        ime.onStartInputView(ime.info!!, false)
+        assertEquals(Page.LETTERS, keyboard.page)
+        ime.onKey(Codes.SYMBOLS)
+        assertEquals(Page.SYMBOLS, keyboard.page)
+    }
+
+    @Test
     fun twoSpacesStayTwoSpacesInPasswordsAndAddresses() {
         for (variation in listOf(
             InputType.TYPE_TEXT_VARIATION_PASSWORD, InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,

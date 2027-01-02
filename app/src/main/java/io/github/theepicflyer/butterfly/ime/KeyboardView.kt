@@ -546,7 +546,8 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                 Codes.DELETE -> handler.postDelayed(RepeatDelete(p), 400)
                 Codes.SHIFT -> listener.onKey(Codes.SHIFT)
                 Codes.SPACE -> handler.postDelayed(LongPress(p), 450)
-                ','.code -> handler.postDelayed(LongPress(p), longPressMs)
+                // On a number pad comma is only a comma: holding it doesn't open emoji.
+                ','.code -> if (!m.page.isPad) handler.postDelayed(LongPress(p), longPressMs)
                 else -> if (key.spec.popup.isNotEmpty()) handler.postDelayed(LongPressPopup(p), longPressMs)
             }
         }
@@ -839,7 +840,8 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         val radius = 8 * density
         val code = k.code
         val isFn = code == Codes.SHIFT || code == Codes.DELETE || code == Codes.SYMBOLS ||
-            code == Codes.LETTERS || code == Codes.SYMBOLS2 || code == Codes.EMOJI
+            code == Codes.LETTERS || code == Codes.SYMBOLS2 || code == Codes.EMOJI ||
+            m.page.isPad && code !in '0'.code..'9'.code // the digits stand out
         val isEnter = code == Codes.ENTER
         val shiftLit = code == Codes.SHIFT && shiftState != 0
         keyPaint.color = when {
@@ -868,6 +870,19 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             // get a smaller icon.
             val size = minOf(m.keyH * if (code == Codes.SHIFT) 0.52f else 0.48f, rect.width() * 0.8f, rect.height() * 0.72f)
             icon(iconId).draw(canvas, rect.centerX(), rect.centerY(), size, fg)
+            return
+        }
+        if (code == Codes.SPACE && m.page.isPad && spaceLabel == null) {
+            // A pad's space is one key among many, so it is marked.
+            val w = m.keyH * 0.16f
+            val h = m.keyH * 0.07f
+            linePaint.color = fg
+            linePaint.strokeWidth = 2 * density
+            val x = rect.centerX()
+            val y = rect.centerY() + h
+            canvas.drawLine(x - w, y, x + w, y, linePaint)
+            canvas.drawLine(x - w, y + density, x - w, y - h, linePaint)
+            canvas.drawLine(x + w, y + density, x + w, y - h, linePaint)
             return
         }
         val label: String
